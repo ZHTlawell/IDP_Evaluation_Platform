@@ -1,0 +1,78 @@
+import { test, expect } from '@playwright/test'
+
+test('annotation center lists classified and unclassified bills', async ({ page }) => {
+  await page.goto('/annotation')
+  await page.getByRole('button', { name: '生成合成演示数据' }).click()
+  await expect(page.getByRole('heading', { name: '标准答案标注' })).toBeVisible()
+  await expect(page.locator('.bill-item').filter({ hasText: 'claim_D1' }).first()).toBeVisible()
+  await expect(page.locator('.bill-item').filter({ hasText: 'claim_D2' }).first()).toBeVisible()
+  await expect(page.locator('.field-row').filter({ hasText: '氏名' })).toBeVisible()
+  await expect(page.locator('.image-stage img')).toBeVisible()
+
+  await page.locator('.bill-item').filter({ hasText: 'claim_D2' }).first().click()
+  await expect(page.getByRole('heading', { name: 'claim_D2' })).toBeVisible()
+  await expect(page.getByText('未分类', { exact: true }).first()).toBeVisible()
+  await expect(page.locator('.field-row')).toHaveCount(0)
+
+  await page.locator('.bill-item').filter({ hasText: 'claim_D1' }).first().click()
+  await expect(page.locator('.field-row').filter({ hasText: '氏名' })).toBeVisible()
+})
+
+test('table cells and added rows save into the independent standard answer', async ({ page }) => {
+  await page.goto('/annotation')
+  await page.getByRole('button', { name: '生成合成演示数据' }).click()
+  await page.locator('.bill-item').filter({ hasText: 'claim_D1' }).first().click()
+  await page.getByRole('button', { name: /表格字段/ }).click()
+
+  const table = page.locator('.table-editor').first()
+  await expect(table).toBeVisible()
+  const rows = table.locator('.el-table__body-wrapper tbody tr')
+  const beforeCount = await rows.count()
+  expect(beforeCount).toBeGreaterThan(0)
+
+  await rows.first().locator('input').nth(1).fill('9876')
+  await table.getByRole('button', { name: '新增行' }).click()
+  const afterAdd = table.locator('.el-table__body-wrapper tbody tr')
+  await expect(afterAdd).toHaveCount(beforeCount + 1)
+  const newRow = afterAdd.last()
+  await newRow.locator('input').nth(0).fill('2026-12-03')
+  await newRow.locator('input').nth(1).fill('12345')
+  await newRow.getByRole('button', { name: '删除' }).click()
+  await expect(rows).toHaveCount(beforeCount)
+
+  await page.locator('.annotation-actions .el-button').first().click()
+  await expect(page.locator('.el-message__content').filter({ hasText: '标准答案已保存' })).toBeVisible()
+  await page.getByRole('button', { name: /表格字段/ }).click()
+  const refreshedTable = page.locator('.table-editor').first()
+  await expect(refreshedTable.locator('.el-table__body-wrapper tbody tr')).toHaveCount(beforeCount)
+  await expect(refreshedTable.locator('.el-table__body-wrapper tbody tr').first().locator('input').nth(1)).toHaveValue('9876')
+})
+
+test('exception center route loads', async ({ page }) => {
+  await page.goto('/exceptions')
+  await expect(page.getByRole('heading', { name: '异常管理' })).toBeVisible()
+  await expect(page.getByText('异常记录', { exact: true })).toBeVisible()
+})
+
+test('clearing annotation status and text filters reloads the list without trim errors', async ({ page }) => {
+  await page.goto('/annotation')
+  await page.getByRole('button', { name: '重置', exact: true }).click()
+  await expect(page.locator('.bill-list')).not.toHaveClass(/is-loading/)
+  const status = page.locator('.annotation-filters .el-select')
+  await status.click()
+  await page.getByRole('option', { name: '未标注', exact: true }).click()
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await expect(page.locator('.annotation-filters .el-select')).toContainText('未标注')
+  await status.hover()
+  await status.locator('.el-select__clear').click()
+  const response = page.waitForResponse(r => r.url().includes('/bills?') && r.request().method() === 'GET')
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  expect(new URL((await response).url()).searchParams.has('annotation_state')).toBe(false)
+  await expect(page.locator('.el-alert--error')).toHaveCount(0)
+  const keyword = page.getByPlaceholder('账票文件名 / 类型 / 路径')
+  await keyword.fill('   ')
+  const blankResponse = page.waitForResponse(r => r.url().includes('/bills?') && r.request().method() === 'GET')
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  expect(new URL((await blankResponse).url()).searchParams.has('q')).toBe(false)
+  await expect(page.locator('.el-alert--error')).toHaveCount(0)
+})

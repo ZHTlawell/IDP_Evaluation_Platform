@@ -1,0 +1,10 @@
+{
+  "rule_version": "1.0",
+  "default_mode": "all",
+  "primary_metric": "effective_field_accuracy",
+  "ignore_whitespace": true,
+  "normalize_fullwidth_ascii_alnum": true,
+  "normalize_dates": false,
+  "normalize_amounts": false,
+  "status": "configuration_only_not_evaluation_engine"
+}

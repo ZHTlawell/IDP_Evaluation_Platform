@@ -1,0 +1,36 @@
+version: 1
+environment: production
+service:
+  name: idp-c-platform
+  host: 127.0.0.1
+  port: 8000
+  default_locale: zh-CN
+database:
+  engine: sqlite
+  journal_mode: WAL
+idp:
+  base_url: "https://example.invalid/admin-api/"
+  connect_timeout_seconds: 10
+  read_timeout_seconds: 120
+  download_max_bytes: 2147483648
+security:
+  customer_source_enabled: false
+  idp_api_enabled: false
+  customer_timezone: Asia/Shanghai
+  access_cutoff: "21:00:00"
+  verify_tls: true
+  allow_test_http: false
+  allowed_test_hosts: []
+classification:
+  strategy: RESULT_JSON_FIELD_MAPPING
+  field_name: "帳票ID"
+  # Explicit mapping only: source field values are not bill_type values.
+  # Add confirmed mappings after the business mapping table is provided.
+  mapping: {}
+  reserved_strategies:
+    - id: SECOND_CLASSIFICATION_BASIS
+      enabled: false
+      note: "Reserved for a future confirmed classification basis; not implemented."
+worker:
+  poll_seconds: 2
+  concurrency: 1

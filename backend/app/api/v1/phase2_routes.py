@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_session
 from app.core.settings import get_platform_config
+from app.core.logging_config import emit_event
 from app.models.phase2 import Dataset, SourceFile, RecognitionTask, RecognitionItem
 from app.modules.data_source.service import SourceError, scan_dataset, source_directory, browse_source, local_directory
 from app.modules.data_source.customer_guard import CustomerAccessDenied, customer_access_allowed, customer_directory
@@ -182,6 +183,8 @@ def scan_local_dataset(dataset_id: UUID, db: Session = Depends(get_session)):
         db.rollback()
         raise HTTPException(409, str(exc)) from exc
     # Phase 2 prototype scans synchronously; no background task_id.
+    emit_event("data_source", "dataset_scan_completed", dataset_id=ds.id,
+               stage="scan", status="SUCCEEDED", file_count=data.get("total"))
     return {"data": {"dataset_id": ds.id, **data, "scan_mode": "synchronous_local_only"}}
 
 @router.get("/datasets/{dataset_id}/files")

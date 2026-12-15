@@ -54,9 +54,9 @@ onMounted(() => { void load() })
 
 <template>
   <section class="page-heading">
-    <div><span class="eyebrow">EXCEPTION CENTER / PHASE 3.2</span><h1>异常管理</h1>
+    <div><h1>异常管理</h1>
       <p>集中查看账票关联、JSON、图片及标注异常，并定位到对应账票</p></div>
-      <el-tag type="warning" effect="plain">异常独立于标注状态</el-tag>
+
   </section>
   <div class="exception-filters">
     <div><label>处理状态</label><el-select v-model="filters.status" style="width:100%">

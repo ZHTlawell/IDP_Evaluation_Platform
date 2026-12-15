@@ -79,3 +79,22 @@ def test_phase8_backup_rejects_links_to_external_content(tmp_path):
         pytest.skip("Windows symlinks require developer/admin privileges")
     with pytest.raises(ValueError, match="symlinks"):
         create_snapshot(root, database=database)
+
+
+def test_snapshot_wal_mode_closes_handles_before_manifest_scan(tmp_path):
+    """A WAL-enabled source must not create transient files inside the snapshot."""
+    from contextlib import closing
+    root = tmp_path / "workspace"
+    (root / "database").mkdir(parents=True)
+    database = root / "database" / "platform.db"
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower() == "wal"
+        db.execute("CREATE TABLE checks (value INTEGER)")
+        db.execute("INSERT INTO checks VALUES (42)")
+        db.commit()
+    snapshot = create_snapshot(root, database=database)
+    assert verify_snapshot(snapshot)["files"] == 1
+    actual = {p.relative_to(snapshot).as_posix() for p in snapshot.rglob("*") if p.is_file()}
+    assert actual == {"manifest.json", "database/platform.db"}
+    with closing(sqlite3.connect(snapshot / "database" / "platform.db")) as db:
+        assert db.execute("SELECT value FROM checks").fetchone() == (42,)

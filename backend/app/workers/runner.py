@@ -14,7 +14,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.core.database import get_engine
-from app.core.logging_config import configure_logging
+from app.core.logging_config import configure_logging, emit_event
 from app.models.worker_job import OperationLog, WorkerJob, utcnow
 from app.models.phase2 import RecognitionTask
 from app.workers.mock_recognition import run_mock_recognition
@@ -125,6 +125,9 @@ def run_once(engine: Engine | None = None) -> bool:
             OperationLog(entity_type="worker_job", entity_id=job.id, action="execute_demo", result=job.status)
         )
         session.commit()
+        emit_event("worker", "local_job_finished",
+                   level="ERROR" if job.status == "FAILED" else "INFO",
+                   task_id=job_id, status="FAILED" if job.status == "FAILED" else "COMPLETED")
         logger.info("Demo job %s status %s", job_id, job.status)
     return True
 
@@ -134,6 +137,7 @@ def main() -> None:
     parser.add_argument("--once", action="store_true", help="Process at most one pending demo job")
     args = parser.parse_args()
     configure_logging()
+    emit_event("worker", "local_worker_starting", stage="startup", status="STARTED")
     if args.once:
         print("handled=" + str(run_once()))
         return

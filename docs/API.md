@@ -511,3 +511,29 @@ summary 新增：
 | POST /drafts | 参数 dataset_id、recognition_date、scene_id、environment_code、可选 source_file_ids、batch_size(1–10)、concurrency(1–5)、case_aggregation、export_types；仅校验并保存，不发起任何上传 |
 
 接口代码实现/限制见 `docs/IMPLEMENTATION_STATUS_PHASE10.md`。真实 LIVE API 尚未接入，原 Phase2 mode=LIVE 继续返回 503。
+
+
+## Phase 12.11：HTTPS 系统 CA 兼容与连接测试
+
+- `POST /api/v1/phase10/environments/{code}/test-connection`：从本机向已保存、已启用的 IDP 环境 URL 发起**不带 API Key 的 GET**，无请求体；不上传，不提交业务任务，不访问客户 X 盘。需启用真实 IDP API 运行开关且凭证存在才能创建和复用配置一致的传输层。
+- 返回 `data`：`connected`（是否收到 HTTP 响应）、`http_status`（整数或 null）、`error_code`（安全分类代码或 null）、`duration_ms`、`tls_trust_mode`、`request_method="GET"`、`external_calls=1`。401/403 也表示 TLS 握手成功，但不表示业务凭证有效。失效环境返回 404，未授权真实 API 配置返回 409。
+- TLS 信任策略通过本机 `config/platform.yaml` 的 `idp.tls_trust_mode` 控制（`certifi` / `windows` / `custom_ca`），独立 CA 通过 `idp.tls_ca_bundle` 选取绝对本地 PEM/CRT 文件。SAAS/生产不能关闭 HTTPS 证书校验，禁止 `verify=False`。
+- 详见 `docs/PHASE1211_TLS.md`。
+
+## Phase 12：一键识别客户 X 盘目录选择
+
+- `POST /api/v1/datasets/pick-local-folder?allow_customer=true`：仅在用户明确选择客户 X 盘、获得授权且当前未到 21:00 截止时间时使用。默认调用不允许选择 X 盘；X 盘访问仍严格只读。
+- `POST /api/v1/phase118/quick-start`：请求体增加可选 `source_kind`，取值 `LOCAL_DIRECTORY`（默认，兼容旧客户端）或 `CUSTOMER_X`。X 盘绝对路径必须显式指定 `CUSTOMER_X`；本地路径不能伪装为 X 盘。来源不匹配返回 409，未授权返回 403。
+- X 盘创建识别任务仍执行授权校验、时区 21:00 截止限制、文件哈希校验、同日去重和未知上传禁止重试。该接口只创建本地任务，不在 HTTP 请求中上传。
+- 详细排查、模拟验证与客户更新注意事项见 `docs/PHASE12_CUSTOMER_X_FIX.md`。
+
+
+## Phase 13：本地结构化日志 API
+
+- `GET /api/v1/system/logs`：只读、仅回环地址访问。查询参数：`module`、`level`、`task_id`、`batch_id`、`trace_id`、`bill_id`、`run_id`、`dataset_id`、`event`、`error_code`、`since`、`until`、`page`（默认 1）、`page_size`（默认 10、最多 50）。时间过滤必须含时区。返回 `data.items`、`data.total`、`data.page`、`data.page_size`、`data.truncated`，本机现有日志为空时返回空页。**total 为安全读取窗口内的结果数，不代表所有历史文件的完整数量**。
+- `GET /api/v1/system/logs/export`：同样过滤条件，仅输出固定脱敏列 CSV，最多 1000 条；响应头 `X-Log-Export-Truncated` 提示截断，不输出异常原文/票据内容/密钥/路径/下载 URL。无数据库写入、无外部 API 调用。
+- 前端入口 `/logs`；识别任务详情支持按 task_id 进入。每条异常最多显示六帧平台源码调用位置（文件相对路径、函数名、行号）。
+- 与历史 `operation_logs`/任务状态并存，任何 `UPLOAD_UNKNOWN`、`REQUEST_UNKNOWN` 不允许因新日志查询而自动重试。
+- 详细设计、配置、轮换与安全限制见 `docs/PHASE13_LOGGING.md`。
+
+Phase 13 补充：`GET /api/v1/system/logs` 与 `/export` 均支持 `operation` 参数（平台路由固定函数名），并返回可选 `operation` 和 `process_id` 等脱敏定位字段；原始 URL/query 参数不会进入日志。

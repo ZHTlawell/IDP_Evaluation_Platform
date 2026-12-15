@@ -664,7 +664,7 @@ onUnmounted(() => {
       <p>按识别日期、源文件和账票定位，复核识别 JSON 并维护独立标准答案</p>
     </div>
     <div class="heading-actions">
-      <el-tag type="success" effect="plain">本地数据</el-tag>
+
       <el-button size="small" @click="focusMode=!focusMode">{{ focusMode ? "退出专注标注" : "专注标注" }}</el-button>
       <el-popover placement="bottom-end" trigger="click" width="245">
         <template #reference><el-button size="small" @click="demoToolsOpen=true">高级工具</el-button></template>

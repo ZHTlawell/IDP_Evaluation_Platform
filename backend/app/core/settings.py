@@ -7,6 +7,7 @@ from typing import Any
 
 import yaml
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field
 
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG_PATH = ROOT / "config" / "platform.yaml"
@@ -36,6 +37,8 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8000
     log_level: str = "INFO"
+    log_retention_days: int = Field(default=30, ge=1, le=365)
+    log_max_mb: int = Field(default=20, ge=1, le=100)
 
 
 @lru_cache
@@ -48,6 +51,19 @@ def get_platform_config() -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError("platform.yaml must contain an object")
     environment = data.get("environment", "production")
+    tls = data.get("idp", {})
+    mode = tls.get("tls_trust_mode", "certifi")
+    if mode not in ("certifi", "windows", "custom_ca"):
+        raise ValueError("idp.tls_trust_mode must be certifi, windows or custom_ca")
+    bundle = tls.get("tls_ca_bundle")
+    if mode == "custom_ca":
+        if not isinstance(bundle, str) or not bundle.strip():
+            raise ValueError("idp.tls_ca_bundle is required for custom_ca")
+        file = Path(bundle)
+        if not file.is_absolute() or not file.is_file() or file.suffix.lower() not in {".pem", ".crt"}:
+            raise ValueError("idp.tls_ca_bundle must be an existing absolute local PEM/CRT")
+    elif bundle:
+        raise ValueError("idp.tls_ca_bundle is only valid for custom_ca")
     security = data.get("security", {})
     verify_tls = security.get("verify_tls", True)
     allow_http = security.get("allow_test_http", False)

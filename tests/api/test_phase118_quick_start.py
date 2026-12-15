@@ -62,3 +62,63 @@ def test_export_success_without_signed_url_is_rejected():
         parse_export(
             {"code": 0, "data": {"exportTaskId": "EXP-suc", "status": "SUCCEEDED"}},
             case_nos=("CLAIM-TEST",), content_type=ExportContent.VERIFICATION_RESULTS)
+
+
+def test_quick_start_customer_x_requires_explicit_source_kind(setup_phase2, monkeypatch):
+    """A selected X path cannot silently be treated as an ordinary local folder."""
+    client, _, _ = setup_phase2
+    monkeypatch.setattr(phase118_routes, "_check_upload_window", lambda: None)
+    monkeypatch.setattr(phase118_routes, "build_live_operations", lambda *args: object())
+    response = client.post("/api/v1/phase118/quick-start", json={
+        "source_root": "X:\\synthetic\\claims",
+        "scene_id": "00000000-0000-4000-8000-000000000001",
+        "source_kind": "LOCAL_DIRECTORY",
+    })
+    assert response.status_code == 409
+    assert "Source kind must match" in response.text
+
+
+def test_quick_start_customer_x_permission_denied_without_source_read(setup_phase2, monkeypatch):
+    from app.modules.data_source.customer_guard import CustomerAccessDenied
+    client, _, _ = setup_phase2
+    monkeypatch.setattr(phase118_routes, "_check_upload_window", lambda: None)
+    monkeypatch.setattr(phase118_routes, "build_live_operations", lambda *args: object())
+    monkeypatch.setattr(phase118_routes, "customer_directory",
+                        lambda _: (_ for _ in ()).throw(CustomerAccessDenied("Customer X drive access is disabled")))
+    monkeypatch.setattr(phase118_routes, "scan_dataset",
+                        lambda *args: (_ for _ in ()).throw(AssertionError("Must not scan denied source")))
+    response = client.post("/api/v1/phase118/quick-start", json={
+        "source_root": "X:\\synthetic\\claims",
+        "scene_id": "00000000-0000-4000-8000-000000000001",
+        "source_kind": "CUSTOMER_X",
+    })
+    assert response.status_code == 403
+
+
+def test_quick_start_customer_x_uses_customer_source_kind_only(setup_phase2, monkeypatch, tmp_path):
+    """Only synthetic stand-ins; never inspect X: or call remote IDP."""
+    from types import SimpleNamespace
+    client, engine, _ = setup_phase2
+    monkeypatch.setattr(phase118_routes, "_check_upload_window", lambda: None)
+    monkeypatch.setattr(phase118_routes, "build_live_operations", lambda *args: object())
+    monkeypatch.setattr(phase118_routes, "local_directory",
+                        lambda _: (_ for _ in ()).throw(AssertionError("Local validator forbidden for X")))
+    monkeypatch.setattr(phase118_routes, "customer_directory", lambda _: tmp_path)
+    observations = []
+    def fake_scan(db, dataset):
+        observations.append(dataset.source_kind)
+        return {"total": 1}
+    monkeypatch.setattr(phase118_routes, "scan_dataset", fake_scan)
+    monkeypatch.setattr(phase118_routes, "create_draft", lambda body, db: {"data": {"id": "draft-fake"}})
+    monkeypatch.setattr(phase118_routes, "prepare_api_task", lambda db, draft_id: (SimpleNamespace(id="task-fake"), None))
+    monkeypatch.setattr(phase118_routes, "plan_upload_batches", lambda db, tid: ["batch-fake"])
+    monkeypatch.setattr(phase118_routes, "change_schedule", lambda db, tid, **kwargs: {"status": "RUNNING"})
+    response = client.post("/api/v1/phase118/quick-start", json={
+        "source_root": "X:\\synthetic\\claims",
+        "scene_id": "00000000-0000-4000-8000-000000000001",
+        "source_kind": "CUSTOMER_X",
+    })
+    assert response.status_code == 201, response.text
+    assert observations == ["CUSTOMER_X"]
+    with Session(engine) as db:
+        assert db.query(Dataset).filter_by(source_kind="CUSTOMER_X").count() == 1

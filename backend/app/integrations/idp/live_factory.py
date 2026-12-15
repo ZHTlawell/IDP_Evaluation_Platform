@@ -62,14 +62,26 @@ def build_live_operations(
     except CredentialVaultError:
         raise LiveIDPConfigurationError("API Key is missing or cannot be decrypted") from None
     if transport is None:
-        transport = RequestsTransport(
+        tls_settings = config.get("idp", {})
+        trust_mode = tls_settings.get("tls_trust_mode", "certifi")
+        ca_bundle = tls_settings.get("tls_ca_bundle")
+        if not isinstance(trust_mode, str) or trust_mode not in {"certifi", "windows", "custom_ca"}:
+            raise LiveIDPConfigurationError("Invalid TLS trust mode")
+        if trust_mode == "custom_ca" and (not isinstance(ca_bundle, str) or not ca_bundle.strip()):
+            raise LiveIDPConfigurationError("Custom CA bundle is required")
+        try:
+            transport = RequestsTransport(
             environment="test" if is_test else "production",
             verify_tls=verify_tls,
             allow_test_http=allow_http,
             allowed_test_hosts=hosts if is_test else (),
             connect_timeout=float(config.get("idp", {}).get("connect_timeout_seconds", 10)),
             read_timeout=float(config.get("idp", {}).get("read_timeout_seconds", 120)),
+            trust_mode=trust_mode,
+            ca_bundle=ca_bundle if trust_mode == "custom_ca" else None,
         )
+        except (ValueError, OSError) as exc:
+            raise LiveIDPConfigurationError("TLS trust configuration is invalid") from None
     return IDPOperations(
         base_url=base_url,
         transport=transport,

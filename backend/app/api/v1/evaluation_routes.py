@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_session
+from app.core.logging_config import emit_event
 from app.modules.evaluation import service
 from app.modules.evaluation import quality_analysis, answer_sets
 from app.modules.evaluation.engine import EvaluationError
@@ -111,7 +112,7 @@ def _raise(exc: service.EvaluationServiceError) -> None:
 @router.post("/evaluation/tasks", status_code=201)
 def create_evaluation(body: EvaluationCreate, db: Session = Depends(get_session)):
     try:
-        return {"data": service.create_evaluation(
+        result = service.create_evaluation(
             db, recognition_date=body.recognition_date, bill_ids=body.bill_ids,
             bill_types=body.bill_types, selection=body.selection,
             dataset_id=str(body.dataset_id) if body.dataset_id else None,
@@ -120,7 +121,12 @@ def create_evaluation(body: EvaluationCreate, db: Session = Depends(get_session)
             allow_partial=body.allow_partial,
             manual_mappings=body.manual_mappings,
             answer_set_manifest_sha256=body.answer_set_manifest_sha256,
-        )}
+        )
+        emit_event("evaluation", "evaluation_created", stage="evaluate",
+                   status="SUCCEEDED",
+                   dataset_id=str(body.dataset_id) if body.dataset_id else None,
+                   run_id=result.get("id") if isinstance(result, dict) else None)
+        return {"data": result}
     except service.EvaluationServiceError as exc:
         _raise(exc)
     except (EvaluationError, ValueError) as exc:
@@ -181,6 +187,8 @@ def report_html(
     try:
         if view == "legacy":
             path = service.resolve_report_html(db, str(run_id))
+            emit_event("report", "html_report_served", run_id=str(run_id),
+                       stage="render", status="SUCCEEDED")
             return FileResponse(path, media_type="text/html; charset=utf-8")
         return Response(
             content=service.render_report_view(db, str(run_id), view),
@@ -195,6 +203,8 @@ def report_html(
 def report_excel(run_id: UUID, db: Session = Depends(get_session)):
     try:
         payload, filename = service.export_evaluation_excel(db, str(run_id))
+        emit_event("report", "excel_exported", run_id=str(run_id),
+                   stage="export", status="SUCCEEDED")
         return Response(
             content=payload,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -268,7 +278,10 @@ class QualityIssueUpdate(BaseModel):
 @router.post("/quality/analyze", status_code=201)
 def analyze_quality(body: QualityAnalysisInput, db: Session = Depends(get_session)):
     try:
-        return {"data": quality_analysis.analyze_run(db, str(body.run_id))}
+        result = quality_analysis.analyze_run(db, str(body.run_id))
+        emit_event("evaluation", "quality_analysis_created",
+                   run_id=str(body.run_id), stage="quality", status="SUCCEEDED")
+        return {"data": result}
     except quality_analysis.QualityAnalysisError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
 

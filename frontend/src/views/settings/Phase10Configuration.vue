@@ -14,6 +14,19 @@ const busy=ref(false),editBill=ref(''),editEnv=ref(''),editScene=ref('')
 const bill=ref<BillType>({code:'',name:'',description:'',enabled:true})
 const env=ref<Environment>({code:'TEST',name:'',base_url:'',enabled:true})
 const apiKeyInput=ref('')
+type ConnectionResult={connected:boolean;http_status:number|null;error_code:string|null;duration_ms:number;tls_trust_mode:string}
+const connectionBusy=ref('')
+const connectionResults=ref<Record<string,ConnectionResult>>({})
+async function testConnection(code:string){
+ connectionBusy.value=code
+ try{
+  const result=await apiPost<ConnectionResult>('/phase10/environments/'+encodeURIComponent(code)+'/test-connection')
+  connectionResults.value={...connectionResults.value,[code]:result}
+  if(result.connected)ElMessage.success('HTTPS 连接成功（HTTP '+result.http_status+'），证书校验通过')
+  else ElMessage.warning('连接失败：'+(result.error_code??'UNKNOWN'))
+ }catch(e){ElMessage.error(e instanceof Error?e.message:String(e))}
+ finally{connectionBusy.value=''}
+}
 const scene=ref({name:'',description:'',enabled:true,bill_type_codes:[] as string[],environment_scene_ids:{} as Record<string,string>})
 const sceneIds=ref<Record<string,string>>({})
 const enabledEnvs=computed(()=>envs.value.filter(e=>e.enabled))
@@ -117,7 +130,8 @@ onMounted(()=>{void reload()})
   </div>
   <div v-show="activeTab==='environments'">
 
-    <PaginatedTable :data="visibleEnvs" border size="small"><el-table-column prop="code" label="环境" width="85"/><el-table-column prop="name" label="名称" min-width="100"/><el-table-column prop="base_url" label="地址" min-width="230" show-overflow-tooltip/><el-table-column label="凭证" width="90"><template #default="{row}">{{row.api_key_configured?'已配置':row.credential_env_var?'旧版引用':'未配置'}}</template></el-table-column><el-table-column label="状态" width="90"><template #default="{row}">{{row.enabled?'启用':'停用'}}</template></el-table-column><el-table-column label="操作" width="95"><template #default="{row}"><el-button link @click="pickEnv(row)">编辑</el-button></template></el-table-column></PaginatedTable>
+    <PaginatedTable :data="visibleEnvs" border size="small"><el-table-column prop="code" label="环境" width="85"/><el-table-column prop="name" label="名称" min-width="100"/><el-table-column prop="base_url" label="地址" min-width="230" show-overflow-tooltip/><el-table-column label="凭证" width="90"><template #default="{row}">{{row.api_key_configured?'已配置':row.credential_env_var?'旧版引用':'未配置'}}</template></el-table-column><el-table-column label="状态" width="90"><template #default="{row}">{{row.enabled?'启用':'停用'}}</template></el-table-column><el-table-column label="操作" width="170"><template #default="{row}"><el-button link @click="pickEnv(row)">编辑</el-button><el-button link :loading="connectionBusy===row.code" :disabled="!row.enabled" @click="testConnection(row.code)">测试连接</el-button></template></el-table-column></PaginatedTable>
+    <el-alert v-if="Object.keys(connectionResults).length" type="info" :closable="false" style="margin-top:12px" title="测试连接仅验证已保存环境的 HTTPS 通信，不验证 API Key 权限，也不会上传文件。"/>
 
   </div>
   <div v-show="activeTab==='bill-types'">
@@ -149,7 +163,7 @@ onMounted(()=>{void reload()})
      </el-row>
      <el-form-item><el-switch v-model="env.enabled" active-text="启用"/><el-button type="primary" :loading="busy" :disabled="!env.name.trim()||!env.base_url.trim()||(!editEnv&&!apiKeyInput.trim())" @click="saveEnv">{{editEnv?'保存修改':'新增环境'}}</el-button><el-button @click="resetEnv">清空</el-button></el-form-item>
     </el-form>
-    <p class="field-note">API Key 在本机加密保存；编辑时留空表示保留原密钥。TEST HTTP 仅允许白名单，SAAS 必须 HTTPS。</p>
+    <p class="field-note">API Key 在本机加密保存；编辑时留空表示保留原密钥。TEST HTTP 仅允许白名单，SAAS 必须 HTTPS。证书信任方式由本地 config/platform.yaml 的 idp.tls_trust_mode 控制（certifi/windows/custom_ca）。保存后可在环境列表点击「测试连接」。</p>
    </template>
    <template v-else-if="activeTab==='bill-types'">
     <el-form label-position="top">

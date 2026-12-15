@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.engine import Engine
 
 from app.core.settings import get_platform_config
+from app.core.logging_config import emit_event, bind_task, reset_task
 from app.core.time_guard import assert_customer_access_allowed, CutoffReached
 from app.models.phase11_schedule import LiveTaskSchedule
 from app.models.worker_job import OperationLog, utcnow
@@ -158,6 +159,9 @@ def change_schedule(db: Session, task_id: str, *, run: bool) -> dict:
     row.updated_at = utcnow()
     _log(db, task_id, "schedule_resume" if run else "schedule_pause", row.status)
     db.commit()
+    emit_event("task", "schedule_resumed" if run else "schedule_paused",
+               task_id=task_id, stage="schedule",
+               status="RESUMED" if run else "PAUSED")
     return schedule_status(db, task_id)
 
 
@@ -344,6 +348,7 @@ def run_schedule_once(engine: Engine) -> bool:
         task_id = row.task_id
         action = "preflight"
         target = None
+        audit_tokens = bind_task(task_id)
         try:
             live_preflight(db, task_id)
             action, target = _next_action(db, task_id)
@@ -352,6 +357,10 @@ def run_schedule_once(engine: Engine) -> bool:
             row.last_action = action
             row.updated_at = utcnow()
             db.commit()
+            reset_task(audit_tokens)
+            audit_tokens = bind_task(task_id, _batch_for_action(db, action, target) or "")
+            if action not in {"wait", "done"}:
+                emit_event("task", "schedule_step_started", stage=action, status="STARTED")
             if action == "plan":
                 plan_upload_batches(db, task_id)
             elif action == "upload":
@@ -392,7 +401,11 @@ def run_schedule_once(engine: Engine) -> bool:
             # Another task/manual upload reserved the last slot. No POST happened.
             action = "wait"
             row.last_result = "CAPACITY_WAIT"
-        except Exception:
+        except Exception as exc:
+            from app.modules.recognition.failure_diagnostics import safe_exception_code
+            emit_event("error", "schedule_step_failed", level="ERROR",
+                       stage=action, status="FAILED", error_code=safe_exception_code(exc),
+                       exception=exc)
             batch_id = _batch_for_action(db, action, target)
             if batch_id:
                 db.add(OperationLog(entity_type="phase118_batch", entity_id=batch_id,
@@ -401,12 +414,19 @@ def run_schedule_once(engine: Engine) -> bool:
                 row.status = "BLOCKED"
             row.last_result = "STEP_ERROR"
         finally:
-            row.lease_owner = None
-            row.lease_until = None
-            row.updated_at = utcnow()
-            if action != "wait":
-                _log(db, task_id, "schedule_step", row.last_result or "UNKNOWN")
-            db.commit()
+            try:
+                row.lease_owner = None
+                row.lease_until = None
+                row.updated_at = utcnow()
+                if action != "wait":
+                    _log(db, task_id, "schedule_step", row.last_result or "UNKNOWN")
+                db.commit()
+                if action not in {"wait", "done"}:
+                    emit_event("task", "schedule_step_finished", stage=action,
+                               status="FAILED" if row.last_result == "STEP_ERROR" else
+                                      "BLOCKED" if row.status == "BLOCKED" else "SUCCEEDED")
+            finally:
+                reset_task(audit_tokens)
     return action != "wait"
 
 

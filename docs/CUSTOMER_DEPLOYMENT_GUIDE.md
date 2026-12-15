@@ -1,5 +1,5 @@
 # 客户 Windows 环境部署操作手册（Phase 12.9）
-状态：部署草案，Phase 12.7/12.8/12.10 通过并取得公司及客户授权后方可正式发布。
+状态：开发机部署脚本已通过隔离验收；真实客户环境发布、升级及 X 盘授权检查仍需批准后验收。
 
 ## 1. 安装前检查
 使用获准的普通 Windows 用户和本地可写目录（例如 C:\IDP\IDP_Evaluation_Platform）。不得安装到 X 盘或同步至未经授权的云盘。确认磁盘空间足以容纳依赖、原始产物及备份。
@@ -13,7 +13,7 @@ npm.cmd --version
 要求 Python 3.13.x、Node.js 24.x、Git HTTPS 可用。缺少运行时或企业策略阻止安装时联系管理员；不得绕过执行策略或关闭 TLS 校验。Node 仅用于安装和构建。
 
 ## 2. 获取代码
-旧 IDP_Evaluation 仓库不是本平台。待独立私有仓库完成审核并发布后，从获准的 HTTPS URL 克隆，检出经批准的版本。不要使用未经确认的 main 最新提交。不得将客户票据、答案、凭证、日志或数据库上传 GitHub。当前独立仓库 URL 和发布标签尚未确认。
+旧 IDP_Evaluation 仓库不是本平台。待独立私有仓库完成审核并发布后，从获准的 HTTPS URL 克隆，检出经批准的版本。不要使用未经确认的 main 最新提交。不得将客户票据、答案、凭证、日志或数据库上传 GitHub。独立私有仓库已创建（ZHTlawell/IDP_Evaluation_Platform）；修复代码目前尚未提交/推送，且尚未确定可供客户更新的正式发布版本。
 
 ## 3. 首次安装
 在项目根目录执行：
@@ -27,7 +27,7 @@ powershell -NoProfile -File .\scripts\check-environment.ps1 -CheckNetwork
 ```powershell
 powershell -NoProfile -File .\scripts\setup.ps1 -Offline -Wheelhouse C:\IDP\wheelhouse -NpmCache C:\IDP\npm-cache
 ```
-离线缓存完整性及干净安装尚待 Phase 12.10 验证。
+干净在线安装已在开发机的独立临时工程中验证。完整离线缓存的安装仍需另行验证。运行环境未安装时，须先获得 IT 批准；可通过 `install.bat -InstallTools` 显式选择当前用户级 winget 安装（不会自动修改执行策略）。
 
 ## 4. 本地配置与启动
 首次安装从 config/platform.example.yaml 生成 config/platform.yaml。默认 customer_source_enabled=false、idp_api_enabled=false、verify_tls=true，示例 URL 不可用于真实请求。先保持关闭。
@@ -48,10 +48,21 @@ powershell -NoProfile -File .\scripts\backup.ps1 -Verify '实际快照目录' -R
 ```
 快照位于 workspace/recovery/snapshots。恢复验证不覆盖现有工作区；配置和凭证须按授权另行保管，不假定快照包含它们。禁止在运行中备份或把快照上传外部。
 
-## 7. 更新及回滚
-Phase 12.8 尚未完成。当前不得直接对运行中的客户平台 git pull、重新执行 install.bat 或手动降级数据库。正式更新须先确认稳定版本、暂停任务、停机、备份并验证、执行经过验收的升级流程、核验迁移和服务健康。失败时保留现场，使用对应版本与经验证的备份恢复，不盲目覆盖数据库。
+## 7. 依赖修复、更新及回滚
+`repair.bat`：停止并核实服务已退出后重新安装锁定的 Python/npm 依赖和构建前端，不修改业务数据库。
+`update.bat -DryRun`：只进行更新前置检查，不拉取、不安装、不迁移。通过预检后，`update.bat` 执行快进更新、提前备份、依赖构建和 Alembic 迁移。要求独立私有 C 平台 Git 仓库、干净 main、停机及可用备份；有未知在途外部请求时必须人工对账。
+`install.bat` 仅用于首次安装，不得重复执行以覆盖已有数据库。客户电脑先前本地修改的 `scripts/preflight.ps1` 可能导致 Git 拒绝更新，必须审查并保留该修改，不得直接 `git reset --hard`。
+开发机上已验证隔离备份、服务生命周期及更新的安全拒绝；**尚未在有可发布提交的客户仓库上执行真实 Git 快进更新及迁移**。正式更新需要版本批准和现场备份恢复演练。失败时保留现场，按快照/历史版本人工恢复，禁止盲目覆盖业务数据库。详细见 `docs/PHASE12_DEPLOYMENT_SCRIPTS.md`。
 
-## 8. 故障排查
+## 8. HTTPS 信任模式与连接检测（Phase 12.11）
+
+客户 Windows 电脑如出现 Python `CERTIFICATE_VERIFY_FAILED` 而 PowerShell HTTPS 请求正常，先确认企业 CA 链已由 IT 信任。正式版本支持在本机 `config/platform.yaml` 设置 `idp.tls_trust_mode: windows`，保留证书验证并通过 Windows 系统证书库进行 TLS 校验。也支持经客户授权的本地 `custom_ca` PEM/CRT 文件；不要使用 `verify=False`。在网页 API 环境列表点击“测试连接”，只执行未认证 GET，不会上传或使用 API Key。客户真实环境此功能尚待发布后验证；具体操作见 `docs/PHASE1211_TLS.md`。
+
+## 9. 统一运行日志（Phase 13）
+
+升级并启动正式版本后，可以从平台左侧“运行日志”或识别任务详情的关联链接进行排查，按任务 ID、批次 ID、异常代码和时间筛选。新的脱敏事件位于本地 `workspace/logs/events/events-*.jsonl`；此前历史 `backend.log` 仅用于旧版本排查，不自动迁移到新查询接口。默认滚动 20 MB、保留 30 天，可配置。只允许本机回环访问日志接口，不开放远程浏览器访问；所有部署、升级须按既有停机、备份和人工远端对账流程，详见 `docs/PHASE13_LOGGING.md`。
+
+## 10. 故障排查
 | 现象 | 处理 |
 |---|---|
 | Git HTTPS / TLS 失败 | 检查企业代理、证书链及吊销检查；联系管理员 |

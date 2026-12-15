@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_session
+from app.core.logging_config import emit_event
 from app.modules.annotation import service
 
 router = APIRouter(prefix="/api/v1", tags=["Bills / Annotation"])
@@ -107,10 +108,13 @@ def annotation_save(
     bill_id: UUID, body: AnnotationSave, db: Session = Depends(get_session)
 ):
     try:
-        return {"data": service.save_annotation(
+        result = service.save_annotation(
             db, str(bill_id), expected_version=body.expected_version,
             values=body.values, table_edits=body.table_edits,
-        )}
+        )
+        emit_event("annotation", "annotation_saved", bill_id=str(bill_id),
+                   stage="save", status="SUCCEEDED")
+        return {"data": result}
     except service.AnnotationServiceError as exc:
         _raise_service_error(exc)
 

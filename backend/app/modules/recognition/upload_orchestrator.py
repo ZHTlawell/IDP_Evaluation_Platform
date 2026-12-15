@@ -29,6 +29,7 @@ from app.modules.data_source.customer_guard import CustomerAccessDenied, custome
 from app.core.settings import get_platform_config
 from app.integrations.idp.contracts import UploadedBatch
 from app.integrations.idp.operations import UnknownUploadResult
+from app.core.logging_config import emit_event
 
 
 class UploadBatchItem(Base):
@@ -253,6 +254,8 @@ def run_injected_upload_batch(
                 reserve_upload(db, batch)
             else:
                 mark_upload_sending(db, batch)  # durable commit BEFORE any POST
+            emit_event("task", "upload_attempt_started", stage="upload", status="STARTED",
+                       task_id=batch.task_id, batch_id=batch.id, file_count=len(rows))
             try:
                 receipt: UploadedBatch = adapter.upload(
                     scene_id=batch.scene_id, files=files,
@@ -287,6 +290,8 @@ def run_injected_upload_batch(
         item.status = "UPLOADED"
     db.commit()
     _status_from_batches(db, batch.task_id)
+    emit_event("task", "upload_confirmed", stage="upload", status="UPLOADED",
+               task_id=batch.task_id, batch_id=batch.id, file_count=len(rows))
     return {"id": batch.id, "status": UploadState.UPLOADED,
             "batch_no": batch.batch_no, "external_calls": 1}
 

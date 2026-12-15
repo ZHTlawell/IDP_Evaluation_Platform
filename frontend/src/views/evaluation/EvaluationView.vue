@@ -439,13 +439,13 @@ onMounted(loadBills)
   <section class="page-heading">
     <div><h1>精度评测</h1>
       <p>以原始 RESULT JSON 为识别值，以人工确认的标准答案 JSON 为期望值；表格行按持久化关联关系评测</p></div>
-      <el-tag type="success" effect="plain">C 独立评测</el-tag>
+
   </section>
-  <el-alert title="本阶段使用 C 平台本地已标注数据，不访问客户源盘、不调用真实 IDP。存在未关闭异常、未标注或行映射异常的账票将从评测范围排除。" type="info" :closable="false" show-icon class="notice"/>
+  <el-alert title="未标注、存在未关闭异常或行映射异常的账票将被排除。" type="info" :closable="false" show-icon class="notice"/>
   <el-alert v-if="navigationDatasetId" title="已从测试集管理进入：自动分页加载该日期全部账票并以账票 ID 限定评测；分页缺失、数据变化或未选择账票时阻止执行。" type="warning" :closable="false" class="notice"/>
   <div v-if="run" class="eval-config-toggle"><span>本次评测范围：{{scopeLabel}}</span><el-button text @click="showConfig=!showConfig">{{showConfig?'收起评测配置':'展开评测配置'}}</el-button></div>
   <section v-show="showConfig || !run" class="eval-config">
-    <div class="config-title"><div><h2>评测范围</h2><p>日期隔离；可评测该日期全部账票，或指定部分账票</p></div><el-tag effect="plain">{{ scopeLabel }}</el-tag></div>
+    <div class="config-title"><div><h2>评测范围</h2></div><el-tag effect="plain">{{ scopeLabel }}</el-tag></div>
     <div class="answer-mode-bar">
       <el-radio-group v-model="independentMode" @change="changeMode">
         <el-radio-button :value="false">当前识别记录的答案</el-radio-button>

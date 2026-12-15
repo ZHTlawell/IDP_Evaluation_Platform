@@ -35,6 +35,7 @@ const statusType=(s:string)=>({RUNNING:'primary',PAUSED:'info',BLOCKED:'warning'
 const problemLabel=(s:string)=>({CASE_EXCEPTION:'案件异常',CASE_WAIT_TIMEOUT:'案件等待超时（本地跳过）',AGGREGATION_WAIT_BUDGET_EXHAUSTED:'集约等待预算耗尽（本地补位，远端状态未确认）',SCHEDULER_STEP_FAILED:'调度步骤失败（人工核对）',EXPORT_REQUEST_IN_FLIGHT:'导出请求中断风险（禁止重复 POST）',EXPORT_DOWNLOADED_UNVERIFIED:'已下载 ZIP 待校验',EMPTY_ZIP:'空 ZIP',EXPORT_REQUEST_UNKNOWN:'导出待核对',EXPORT_PENDING:'导出处理中',INVALID_ZIP:'ZIP 无效',UPLOAD_UNKNOWN_NO_DIAGNOSTICS:'历史上传结果未知（无错误日志，禁止自动重传）',UPLOAD_HTTP_401:'上传鉴权失败（HTTP 401，需核对远端）',UPLOAD_HTTP_403:'上传权限不足（HTTP 403，需核对远端）',UPLOAD_HTTP_400:'上传请求异常（HTTP 400，需核对远端）',UPLOAD_HTTP_500:'上传服务异常（HTTP 500，需核对远端）',UPLOAD_CONNECT_ERROR:'上传连接失败（需核对远端）',UPLOAD_READ_TIMEOUT:'上传响应超时（需核对远端）',UPLOAD_RESPONSE_CONTRACT_ERROR:'上传响应格式异常（需核对远端）',UPLOAD_INVALID_RESPONSE:'上传响应内容异常（需核对远端）',UPLOAD_TRANSPORT_ERROR:'上传网络异常（需核对远端）',UPLOAD_EXECUTION_ERROR:'上传执行异常（需核对远端）'} as Record<string,string>)[s]||s
 const exportLabel=(s:string)=>({PREPROCESSED:'前处理图片',VERIFICATION_RESULTS:'识别结果'} as Record<string,string>)[s]||s
 const folder=ref('')
+const sourceKind=ref<'LOCAL_DIRECTORY'|'CUSTOMER_X'>('LOCAL_DIRECTORY')
 const environment=ref('TEST')
 const scene=ref('')
 const batchSize=ref(5)
@@ -93,8 +94,13 @@ async function showDiagnostics(taskId:string){
 async function pickFolder(){
  picking.value=true
  try{
-  const result=await apiPost<{path:string|null;cancelled:boolean;source_kind:string}>('/datasets/pick-local-folder')
-  if(!result.cancelled&&result.path){folder.value=result.path}
+  const uri='/datasets/pick-local-folder'+(sourceKind.value==='CUSTOMER_X'?'?allow_customer=true':'')
+  const result=await apiPost<{path:string|null;cancelled:boolean;source_kind:string}>(uri)
+  if(!result.cancelled&&result.path){
+   if(result.source_kind!==sourceKind.value){
+    ElMessage.warning('所选目录类型与数据源不一致，请重新选择')
+   }else{folder.value=result.path}
+  }
  }catch(err){ElMessage.error(err instanceof Error?err.message:String(err))}
  finally{picking.value=false}
 }
@@ -111,7 +117,7 @@ async function startTask(){
    '创建并启动真实识别任务',
    {type:'warning',confirmButtonText:'创建并启动',cancelButtonText:'取消'})
   const result=await apiPost<{task_id:string;source_files:number;batches:number}>('/phase118/quick-start',{
-   source_root:folder.value,environment_code:environment.value,scene_id:scene.value,
+   source_root:folder.value,source_kind:sourceKind.value,environment_code:environment.value,scene_id:scene.value,
    recognition_date:dateValue.value,batch_size:batchSize.value,case_aggregation:aggregated.value,
    max_active_batches:maxActive.value,wait_timeout_seconds:waitTimeout.value,poll_interval_seconds:pollInterval.value,max_poll_attempts:maxPollAttempts.value
   })
@@ -207,7 +213,11 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer)})
     <div class="recognition-form">
       <div class="field field-full">
         <label>测试集目录 <span class="required">*</span></label>
-        <el-input v-model="folder" clearable placeholder="选择本机文件夹，也可以直接输入路径">
+        <el-radio-group v-model="sourceKind" @change="folder=''">
+          <el-radio value="LOCAL_DIRECTORY">本机目录</el-radio>
+          <el-radio value="CUSTOMER_X">客户 X 盘（授权只读，21:00 前）</el-radio>
+        </el-radio-group>
+        <el-input v-model="folder" clearable :placeholder="sourceKind==='CUSTOMER_X'?'选择 X:\\ 授权目录，也可以直接输入路径':'选择本机文件夹，也可以直接输入路径'">
           <template #append><el-button :loading="picking" @click="pickFolder">选择目录</el-button></template>
         </el-input>
       </div>
@@ -305,7 +315,9 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer)})
 
   <el-drawer v-model="drawerOpen" title="任务详情" :size="'min(980px, 95vw)'" append-to-body>
     <template v-if="taskDiagnostics">
-      <div class="drawer-subtitle">任务 ID：{{activeDiagnosticsId}}</div>
+      <div class="drawer-subtitle">任务 ID：{{activeDiagnosticsId}}
+        <router-link :to="{path:'/logs',query:{task_id:activeDiagnosticsId}}" style="margin-left:14px">查看关联运行日志</router-link>
+      </div>
       <div class="drawer-overview">
         <div><span>环境在途批次 / 上限</span><strong>{{tasks.find(t=>t.task_id===activeDiagnosticsId)?.environment_active_batches??'—'}} / {{tasks.find(t=>t.task_id===activeDiagnosticsId)?.max_active_batches??'—'}}</strong></div>
         <div><span>待上传批次</span><strong>{{tasks.find(t=>t.task_id===activeDiagnosticsId)?.queued_batches??'—'}}</strong></div>

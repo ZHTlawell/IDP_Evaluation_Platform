@@ -1,53 +1,29 @@
-param([switch]$Offline, [string]$Wheelhouse = '', [string]$NpmCache = '')
-$ErrorActionPreference = "Stop"
-$root = Split-Path -Parent $PSScriptRoot
-# Initial installation only; upgrades require a separate stopped-service workflow.
+param([switch]$Offline,[string]$Wheelhouse='',[string]$NpmCache='', [switch]$InstallTools)
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'refresh-path.ps1')
+if ($Offline -and $InstallTools) { throw 'Offline tool installation is not supported; preinstall approved runtimes.' }
+if ($InstallTools) { & (Join-Path $PSScriptRoot 'install-prerequisites.ps1') -Install }
 & (Join-Path $PSScriptRoot 'check-environment.ps1')
-if (Test-Path (Join-Path $root 'workspace\database\platform.db')) { throw 'Existing database detected. Initial install refused; use the upgrade workflow after backup.' }
-$config = Join-Path $root "config\platform.yaml"
-$template = Join-Path $root "config\platform.example.yaml"
-if (-not (Test-Path $config)) {
-    Copy-Item -LiteralPath $template -Destination $config -ErrorAction Stop
+$db=Join-Path $root 'workspace\database\platform.db'
+if (Test-Path -LiteralPath $db) {
+    throw 'Existing database: initial install refused. Stop services; use repair.bat for dependencies or update.bat for approved migrations.'
 }
-$venv = Join-Path $root ".venv"
-$python = Join-Path $venv "Scripts\python.exe"
-if (-not (Test-Path $python)) {
-    & py -3.13 -m venv $venv
-    if ($LASTEXITCODE -ne 0) { throw "Python virtual environment creation failed" }
+foreach ($name in @('prod-processes.json','dev-processes.json')) {
+    if (Test-Path (Join-Path $root "workspace\recovery\$name")) { throw 'Service record exists; initial install refused' }
 }
-& $python -c "import sys; assert sys.version_info[:2] == (3,13), 'Python 3.13 required'"
-if ($LASTEXITCODE -ne 0) { throw "Python 3.13 required" }
-$nodeVersion = & node.exe --version
-if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch '^v24\.') { throw "Node.js 24 required" }
-$requirements = Join-Path $root "backend\requirements.lock"
-if (-not (Test-Path $requirements)) { throw "Missing requirements.lock" }
-$pipArgs = @('-m','pip','install','-r',$requirements)
-if ($Offline) {
-    if (-not $Wheelhouse -or -not (Test-Path -LiteralPath $Wheelhouse -PathType Container)) { throw "Offline wheelhouse required" }
-    if (-not $NpmCache -or -not (Test-Path -LiteralPath $NpmCache -PathType Container)) { throw "Offline npm cache required" }
-    $Wheelhouse = (Resolve-Path -LiteralPath $Wheelhouse).Path
-    $NpmCache = (Resolve-Path -LiteralPath $NpmCache).Path
-    $pipArgs += @('--no-index','--find-links',$Wheelhouse)
+$config=Join-Path $root 'config\platform.yaml'
+if (-not (Test-Path -LiteralPath $config)) {
+    Copy-Item -LiteralPath (Join-Path $root 'config\platform.example.yaml') -Destination $config -ErrorAction Stop
 }
-& $python @pipArgs
-if ($LASTEXITCODE -ne 0) { throw "Python dependencies failed" }
-Push-Location (Join-Path $root "frontend")
-try {
-    if (-not (Test-Path "package-lock.json")) { throw "Missing package-lock.json" }
-    $npmArgs = @('ci','--no-audit','--no-fund')
-    if ($Offline) { $npmArgs += @('--offline','--cache',$NpmCache) }
-    & npm.cmd @npmArgs
-    if ($LASTEXITCODE -ne 0) { throw "npm dependency installation failed" }
-    & npm.cmd run build
-    if ($LASTEXITCODE -ne 0) { throw "Frontend build failed" }
-} finally { Pop-Location }
-& $python -m pip check
-if ($LASTEXITCODE -ne 0) { throw "Python dependency consistency check failed" }
+& (Join-Path $PSScriptRoot 'dependency-repair.ps1') -Offline:$Offline -Wheelhouse $Wheelhouse -NpmCache $NpmCache
+if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
 & (Join-Path $PSScriptRoot 'preflight.ps1') -Mode Production
-Push-Location (Join-Path $root "backend")
+$python=Join-Path $root '.venv\Scripts\python.exe'
+Push-Location (Join-Path $root 'backend')
 try {
     & $python -m alembic upgrade head
-    if ($LASTEXITCODE -ne 0) { throw "Database migration failed" }
+    if ($LASTEXITCODE -ne 0) { throw 'Database initialization failed' }
 } finally { Pop-Location }
-Write-Host "SETUP_OK — Python venv, npm packages, frontend build, SQLite migration complete."
-Write-Host "Review local config/platform.yaml before enabling external operations."
+Write-Host 'SETUP_OK: Python packages, npm packages, build and new SQLite initialized'
+Write-Host 'Default local config disables customer X source and external IDP API; review only after authorization.'

@@ -218,8 +218,8 @@ watch(()=>[...props.fileIds].sort().join(','),()=>{routePreview.value=[]})
 </script>
 <template>
  <section class="phase2-panel">
-  <div class="phase2-heading"><div><span class="phase2-step">10</span><strong>API 识别任务配置</strong><small>人工维护业务场景与 Scene ID · 当前不执行真实请求</small></div><el-button size="small" @click="refresh">刷新配置</el-button></div>
-  <el-alert title="Phase 10.11 支持按账票类型和默认业务场景自动路由，也可对单个文件选择其他已绑定场景。没有默认配置或文件类型未知时必须手动指定，不会调用真实 IDP。"  type="warning" :closable="false" style="margin:12px 0"/>
+  <div class="phase2-heading"><div><strong>API 识别任务配置</strong><small>人工维护业务场景与 Scene ID · 当前不执行真实请求</small></div><el-button size="small" @click="refresh">刷新配置</el-button></div>
+  <el-alert title="支持按账票类型和默认业务场景自动匹配，也可对单个文件选择其他已绑定场景。没有默认配置或文件类型未知时必须手动指定，不会调用真实 IDP。"  type="warning" :closable="false" style="margin:12px 0"/>
   <div class="phase2-form">
    <div class="phase2-field"><label>API 环境</label><el-select v-model="env" placeholder="请先配置环境" style="width:100%" @change="()=>{sceneId='';routePreview=[];overrides={}}"><el-option v-for="e in envs.filter(x=>x.enabled)" :key="e.code" :value="e.code" :label="e.name+' ('+e.code+')'"/></el-select></div>
    <div class="phase2-field"><label>业务场景（单场景模式）</label><el-select v-model="sceneId" :disabled="autoRoute" placeholder="选择场景" style="width:100%"><el-option v-for="s in availableScenes" :key="s.id" :value="s.id" :label="s.name"/></el-select></div>

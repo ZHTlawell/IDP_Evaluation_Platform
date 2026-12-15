@@ -12,6 +12,7 @@ const routes = [
   { path: '/quality', name: 'quality', component: () => import('../views/quality/QualityView.vue'), meta: { title: '质量分析' } },
   { path: '/exceptions', name: 'exceptions', component: () => import('../views/exceptions/ExceptionsView.vue'), meta: { title: '异常管理' } },
   { path: '/settings', name: 'settings', component: () => import('../views/settings/SettingsView.vue'), meta: { title: '系统配置' } },
+  { path: '/logs', name: 'system-logs', component: () => import('../views/system/SystemLogsView.vue'), meta: { title: '运行日志' } },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
 

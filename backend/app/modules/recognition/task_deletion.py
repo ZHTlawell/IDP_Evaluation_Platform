@@ -12,6 +12,7 @@ from app.models.phase2 import (
 from app.models.phase10 import RecognitionDraft
 from app.models.phase11_schedule import LiveTaskSchedule
 from app.models.worker_job import OperationLog, WorkerJob, utcnow
+from app.core.logging_config import emit_event
 from app.modules.recognition.api_task_plan import ApiTaskPlan
 from app.modules.recognition.upload_state import UploadBatch, UploadState
 from app.modules.recognition.upload_orchestrator import UploadBatchItem
@@ -176,4 +177,6 @@ def delete_local_task(db: Session, task_id: str) -> dict:
         "external_calls": 0,
     }
     db.commit()
+    emit_event("task", "local_task_deleted", stage="delete", status="SUCCEEDED",
+               task_id=task_id, file_count=len(batches))
     return result

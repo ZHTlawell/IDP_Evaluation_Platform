@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import date
 from hashlib import sha256
+from pathlib import PureWindowsPath
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -18,6 +19,7 @@ from app.core.database import get_session
 from app.integrations.idp.live_factory import build_live_operations, LiveIDPConfigurationError
 from app.models.phase2 import Dataset
 from app.modules.data_source.service import local_directory, scan_dataset, SourceError
+from app.modules.data_source.customer_guard import customer_directory, CustomerAccessDenied
 from app.modules.recognition.api_task_plan import prepare_api_task, PlanConflict, _check_upload_window
 from app.modules.recognition.upload_orchestrator import plan_upload_batches, UploadPlanError
 from app.modules.recognition.live_scheduler import change_schedule, ScheduleConflict
@@ -29,6 +31,7 @@ router = APIRouter(prefix="/api/v1/phase118", tags=["Phase 11.8 one-click recogn
 
 class QuickStartInput(BaseModel):
     source_root: str = Field(min_length=3, max_length=1000)
+    source_kind: str = Field(default="LOCAL_DIRECTORY", pattern="^(LOCAL_DIRECTORY|CUSTOMER_X)$")
     environment_code: str = Field(default="TEST", pattern="^(TEST|SAAS)$")
     scene_id: UUID
     recognition_date: date = Field(default_factory=date.today)
@@ -42,20 +45,24 @@ class QuickStartInput(BaseModel):
 
 @router.post("/quick-start", status_code=201)
 def quick_start(body: QuickStartInput, db: Session = Depends(get_session)):
-    """Schedule a LOCAL DIRECTORY once; never upload from this request."""
+    """Schedule an explicit local or authorized read-only X source; no HTTP upload here."""
     try:
         _check_upload_window()
         # Reject unsafe environments/credentials before scanning any source file.
         build_live_operations(db, body.environment_code)
-        root = local_directory(body.source_root)
+        is_x_path = PureWindowsPath(body.source_root).drive.upper() == "X:"
+        if is_x_path != (body.source_kind == "CUSTOMER_X"):
+            raise SourceError("Source kind must match X drive selection")
+        root = (customer_directory(body.source_root) if body.source_kind == "CUSTOMER_X"
+                else local_directory(body.source_root))
         canonical = str(root)
         dataset = db.scalar(select(Dataset).where(
-            Dataset.source_kind == "LOCAL_DIRECTORY", Dataset.source_root == canonical))
+            Dataset.source_kind == body.source_kind, Dataset.source_root == canonical))
         if dataset is None:
-            suffix = sha256(canonical.casefold().encode("utf-8")).hexdigest()[:12]
+            suffix = sha256((body.source_kind + ":" + canonical.casefold()).encode("utf-8")).hexdigest()[:12]
             dataset = Dataset(
                 name=("AUTO_" + root.name[:110] + "_" + suffix),
-                source_root=canonical, source_kind="LOCAL_DIRECTORY")
+                source_root=canonical, source_kind=body.source_kind)
             db.add(dataset)
             db.commit()
         scan = scan_dataset(db, dataset)
@@ -81,6 +88,8 @@ def quick_start(body: QuickStartInput, db: Session = Depends(get_session)):
         progress = change_schedule(db, task.id, run=True)
     except HTTPException:
         raise
+    except CustomerAccessDenied as exc:
+        raise HTTPException(403, str(exc)) from None
     except (SourceError, PlanConflict, UploadPlanError, LiveIDPConfigurationError,
             ScheduleConflict, OSError, ValueError) as exc:
         raise HTTPException(409, str(exc)) from None

@@ -40,7 +40,7 @@ onMounted(()=>{void refresh()})
   <div><h1>工作台</h1><p>集中查看测试数据、标注进度、历史评测与待办事项</p></div>
   <el-button :loading="loading" @click="refresh"><AppIcon name="refresh" :size="15"/>刷新数据</el-button>
  </section>
- <div class="notice dashboard-safety"><strong>本地安全模式</strong><span>原始数据只读；当前不会访问客户 X 盘或调用真实 IDP 上传接口。</span></div>
+
  <el-alert v-if="errors.length" :title="'部分数据暂不可用：'+errors.join('、')" type="warning" show-icon :closable="false" class="dashboard-warning"/>
  <section class="ui-kpi-grid dashboard-kpis" aria-label="平台概览">
   <RouterLink to="/datasets" class="ui-kpi"><small>测试集数量</small><strong>{{datasets??'—'}}</strong><span>查看测试集 <AppIcon name="arrow" :size="13"/></span></RouterLink>
@@ -50,7 +50,7 @@ onMounted(()=>{void refresh()})
  </section>
  <div class="dashboard-content-grid">
   <section class="ui-section">
-   <div class="ui-section-heading"><div><h2>最近评测报告</h2><p>由最新生成的评测快照展示，不重新计算历史指标</p></div><RouterLink to="/reports" class="dashboard-link">全部报告 <AppIcon name="arrow" :size="14"/></RouterLink></div>
+   <div class="ui-section-heading"><div><h2>最近评测报告</h2></div><RouterLink to="/reports" class="dashboard-link">全部报告 <AppIcon name="arrow" :size="14"/></RouterLink></div>
    <el-table :data="latest" size="small" empty-text="暂无历史评测报告" v-loading="loading">
     <el-table-column prop="recognition_date" label="识别日期" min-width="110"/>
     <el-table-column label="有效字段精度" min-width="130"><template #default="{row}">{{percent(row.summary.metrics.valid_accuracy)}}</template></el-table-column>
@@ -68,7 +68,7 @@ onMounted(()=>{void refresh()})
   </section>
  </div>
  <section class="ui-section dashboard-quick">
-  <div class="ui-section-heading"><div><h2>快捷入口</h2><p>按照数据准备、识别、标注、评测的顺序进行</p></div></div>
+  <div class="ui-section-heading"><div><h2>快捷入口</h2></div></div>
   <div class="quick-grid">
    <RouterLink to="/datasets"><AppIcon name="database" :size="19"/><span>管理测试集</span><AppIcon name="arrow" :size="14"/></RouterLink>
    <RouterLink to="/recognition"><AppIcon name="scan" :size="19"/><span>查看识别任务</span><AppIcon name="arrow" :size="14"/></RouterLink>

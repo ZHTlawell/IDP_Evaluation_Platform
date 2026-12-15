@@ -16,6 +16,8 @@ from sqlalchemy.exc import IntegrityError
 from app.core.database import get_session
 from app.core.settings import get_platform_config
 from app.core.credential_vault import protect_api_key, CredentialVaultError
+from app.integrations.idp.transport import RequestsTransport
+from app.integrations.idp.connectivity import probe_idp_tls
 from app.models.phase2 import Dataset, SourceFile
 from app.models.phase10 import (
     BillTypeDefinition, BusinessScene, SceneBillType, ApiEnvironment,
@@ -177,6 +179,35 @@ def _validate_environment(body: EnvironmentInput):
 def list_environments(db: Session = Depends(get_session)):
     rows = db.scalars(select(ApiEnvironment).order_by(ApiEnvironment.code)).all()
     return {"data": {"items": [_environment(row) for row in rows], "total": len(rows)}}
+
+
+@router.post("/environments/{code}/test-connection")
+def test_environment_connection(code: str, db: Session = Depends(get_session)):
+    """Read-only, no-credential TLS probe to an already saved environment.
+
+    Does not upload, retrieve cases, fetch signed exports or inspect X drive.
+    This is a local-only administrative capability and never returns response
+    content, remote addresses, secrets or raw exception strings.
+    """
+    from app.integrations.idp.live_factory import LiveIDPConfigurationError, build_live_operations
+    if code.upper() not in ENV_CODES:
+        raise HTTPException(404, "Unknown environment")
+    row = db.get(ApiEnvironment, code.upper())
+    if row is None or not row.enabled:
+        raise HTTPException(404, "Environment not available")
+    try:
+        # Construct exactly as live tasks would, including TLS policy. No HTTP
+        # calls occur in the factory.
+        adapter = build_live_operations(db, code.upper())
+        result = probe_idp_tls(adapter.base, adapter.transport)
+    except LiveIDPConfigurationError as exc:
+        # Safe, bounded error: never expose key or internal requests detail.
+        raise HTTPException(409, str(exc)) from None
+    return {"data": {"connected": result.ok, "http_status": result.status_code,
+                     "error_code": result.error_code,
+                     "duration_ms": result.duration_ms,
+                     "tls_trust_mode": result.trust_mode,
+                     "request_method": "GET", "external_calls": 1}}
 
 
 @router.post("/environments", status_code=201)

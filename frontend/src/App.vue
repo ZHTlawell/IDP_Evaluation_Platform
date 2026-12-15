@@ -15,7 +15,7 @@ const groups=[
  {label:'概览',items:[{label:'工作台',path:'/',icon:'dashboard'}]},
  {label:'数据与评测',items:[{label:'测试集管理',path:'/datasets',icon:'database'},{label:'识别任务',path:'/recognition',icon:'scan'},{label:'标准答案',path:'/annotation',icon:'edit'},{label:'精度评测',path:'/evaluation',icon:'chart'},{label:'历史报告',path:'/reports',icon:'reports'}]},
  {label:'质量管理',items:[{label:'质量分析',path:'/quality',icon:'quality'},{label:'异常管理',path:'/exceptions',icon:'alert'}]},
- {label:'系统管理',items:[{label:'系统配置',path:'/settings',icon:'settings'}]}
+ {label:'系统管理',items:[{label:'系统配置',path:'/settings',icon:'settings'},{label:'运行日志',path:'/logs',icon:'file'}]}
 ]
 function navigate(){mobileOpen.value=false}
 onMounted(()=>{void platform.checkHealth();void apiGet<{live_api_enabled:boolean}>('/phase118/runtime').then(r=>{liveEnabled.value=r.live_api_enabled}).catch(()=>{})})
@@ -37,7 +37,7 @@ onMounted(()=>{void platform.checkHealth();void apiGet<{live_api_enabled:boolean
      </RouterLink>
     </section>
    </nav>
-   <div class="sidebar-environment"><span class="environment-dot"/><div><strong>本地独立部署</strong><small>{{liveEnabled?'真实 IDP API 已启用':'真实 IDP API 未启用'}}</small></div></div>
+   <div class="sidebar-environment"><span class="environment-dot"/><div><strong>识别服务</strong><small>{{liveEnabled?'真实 IDP API 已启用':'真实 IDP API 未启用'}}</small></div></div>
   </aside>
   <div class="app-main">
    <header class="app-topbar">
@@ -45,7 +45,7 @@ onMounted(()=>{void platform.checkHealth();void apiGet<{live_api_enabled:boolean
     <div class="top-status" :class="{bad:!platform.health}" role="status"><i/>{{platform.health?'本地 API 正常':'API 未连接'}}</div>
    </header>
    <main class="app-content"><RouterView/></main>
-   <footer class="app-footer">IDP 精度评测平台 · 本地独立运行 · 原始数据只读</footer>
+   <footer class="app-footer">IDP 精度评测平台</footer>
   </div>
  </div>
 </template>

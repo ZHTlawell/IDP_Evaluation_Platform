@@ -12,6 +12,9 @@ idp:
   base_url: "https://example.invalid/admin-api/"
   connect_timeout_seconds: 10
   read_timeout_seconds: 120
+  # Certificate trust: certifi (default), windows (Windows OS CA), custom_ca (PEM)
+  tls_trust_mode: certifi
+  # tls_ca_bundle: "C:/approved-local-ca/company-ca.pem"
   download_max_bytes: 2147483648
 security:
   customer_source_enabled: false

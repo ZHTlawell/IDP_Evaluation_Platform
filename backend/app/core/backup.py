@@ -8,6 +8,7 @@ Never read outside the C workspace or follow symlinks/junctions.
 from __future__ import annotations
 
 import hashlib
+from contextlib import closing
 import json
 import os
 import sqlite3
@@ -103,7 +104,10 @@ def create_snapshot(root: Path = WORKSPACE, *, database: Path | None = None) -> 
         index: dict[str, dict[str, int | str]] = {}
         db_target = snapshot / "database" / "platform.db"
         db_target.parent.mkdir()
-        with sqlite3.connect(str(db_path)) as source, sqlite3.connect(str(db_target)) as dest:
+        # sqlite3.Connection's context manager commits but DOES NOT close.
+        # Closing both handles is required before enumerating snapshot files;
+        # otherwise a temporary -wal/-shm sidecar may fail manifest verification.
+        with closing(sqlite3.connect(str(db_path))) as source, closing(sqlite3.connect(str(db_target))) as dest:
             source.backup(dest)
             ok = dest.execute("PRAGMA integrity_check").fetchone()
             if ok is None or ok[0] != "ok":
@@ -171,7 +175,7 @@ def verify_snapshot(snapshot: Path) -> dict[str, int | str]:
         digest, size = _digest(file)
         if digest != expected["sha256"] or size != expected["size"]:
             raise ValueError(f"Snapshot checksum mismatch: {rel}")
-    with sqlite3.connect(str(snapshot / "database" / "platform.db")) as connection:
+    with closing(sqlite3.connect(str(snapshot / "database" / "platform.db"))) as connection:
         result = connection.execute("PRAGMA integrity_check").fetchone()
         if not result or result[0] != "ok":
             raise ValueError("Snapshot SQLite integrity check failed")

@@ -47,7 +47,8 @@ foreach ($record in $records) {
     } elseif ($role -eq 'Legacy process') { $healthy = $false }
 }
 try {
-    $reply = Invoke-WebRequest -Uri 'http://127.0.0.1:8000/api/v1/health' -TimeoutSec 3 -UseBasicParsing
+    $port = if ($records.Count -and $records[0].port) { [int]$records[0].port } else { 8000 }
+    $reply = Invoke-WebRequest -Uri "http://127.0.0.1:$port/api/v1/health" -TimeoutSec 3 -UseBasicParsing
     if ($reply.StatusCode -ne 200) { $healthy = $false }
     Write-Host "API HTTP=$($reply.StatusCode)"
 } catch { Write-Warning 'API health endpoint unavailable'; $healthy = $false }

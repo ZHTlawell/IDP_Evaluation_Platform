@@ -1,6 +1,6 @@
 # IDP C Platform — 标准答案标注与精度评测
 
-**当前阶段：Phase 12 客户迁移准备。Phase 12.6 已完成离线回归；Phase 12.7、12.8、12.10 尚待验收。客户部署请优先阅读 [客户 Windows 部署操作手册](docs/CUSTOMER_DEPLOYMENT_GUIDE.md)。下方早期阶段记录仅供历史参考，不作为当前部署指令。**
+**当前阶段：Phase 12 客户迁移准备。部署脚本与 X 盘目录选择已完成开发机隔离验收，真实客户环境升级、权限及生产数据仍待批准后验证。客户部署请优先阅读 [客户 Windows 部署操作手册](docs/CUSTOMER_DEPLOYMENT_GUIDE.md) 与 [Phase 12 部署脚本专项说明](docs/PHASE12_DEPLOYMENT_SCRIPTS.md)。下方早期阶段记录仅供历史参考，不作为当前生产部署指令。**
 
 C 平台独立运行，不读取 A/B 模块的产出；客户 X 盘严格只读，且 21:00 起禁止访问 X 盘及新上传。所有开发都必须遵循 AGENTS.md。
 
@@ -11,30 +11,34 @@ C 平台独立运行，不读取 A/B 模块的产出；客户 X 盘严格只读�
 - frontend/：Vue 3、TypeScript、Vite、Element Plus、Pinia。
 - backend/：FastAPI、SQLAlchemy、Alembic、SQLite、本地模拟 Worker。
 - workspace/：本地 SQLite、日志、产物；禁止提交 Git。
-- config/：平台配置；外部连接全部禁用。
+- config/：平台配置；安全模板默认禁用客户数据源和外部 IDP，授权后可受控启用本地配置。
 - scripts/：Windows 安装、启停、离线全工作区快照、恢复验证与独立 E2E。
 - tests/：Pytest API/安全测试和 Playwright 烟雾测试。
 
-## Windows 初始化
+Phase 13 已新增统一结构化本地运行日志（侧栏“运行日志” / `/logs`），支持任务/批次关联、脱敏异常位置及受控 CSV 导出。详见 [Phase 13 日志体系说明](docs/PHASE13_LOGGING.md)。
 
-在本项目根目录的 PowerShell 中运行：
+Phase 12.11 新增 Windows 系统 CA 的 HTTPS 兼容和本机连接检测（详见 [HTTPS 优化说明](docs/PHASE1211_TLS.md)），保持证书校验开启。实际客户环境使用前需先完成授权更新、停机备份和远端未知批次对账。
 
-    powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
+## Windows 安装、修复、升级与启动
 
-只创建本地 .venv、安装依赖，并将基础 Worker 表迁移至 SQLite。不会执行客户 X 盘访问、真实 IDP 调用或数据上传。
+使用根目录的批处理入口（在批准的 Windows 环境中运行）：
 
-## 启停
+- `install.bat`：首次安装 Python 虚拟环境、锁定 Python/npm 依赖、编译前端、初始化数据库；若需通过 winget 当前用户级安装 Python 3.13 / Node.js 24，须明确传入 `-InstallTools`。
+- `repair.bat`：停机后修复依赖并构建前端，不修改已有数据库和配置。
+- `update.bat -DryRun` / `update.bat`：先检查更新前置条件；正式更新要求干净 main、已停服务、经验证的本地备份与快进升级。
+- `start.bat`、`stop.bat`、`restart.bat`、`health_check.bat`：客户生产运行入口，浏览 `http://127.0.0.1:8000`。
 
-    powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
+首次安装不会访问客户 X 盘或发起真实 IDP 请求。已存在数据库时，`install.bat` 会拒绝覆盖，应按停机修复或更新流程处理。依赖离线安装参数、权限安全边界和备份恢复流程参见上述专项文档。
 
-- 前端：http://127.0.0.1:5173
-- FastAPI 文档：http://127.0.0.1:8000/docs
-- API 健康检查：http://127.0.0.1:8000/api/v1/health
-- 本地 Worker：仅处理 demo_ping 和 recognition_mock；只回收过期本地模拟任务，不对真实上传/导出执行自动重试。
+### 开发调试（非客户日常运行）
 
-停止：
+    powershell -NoProfile -File .\scripts\start.ps1
 
-    powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1
+开发模式浏览 `http://127.0.0.1:5173`，API 使用 8000；启动脚本自动刷新会话 PATH，并校验端口、HTTP 就绪、Worker 心跳。不要在已运行生产服务时同时启动。
+
+## 服务管理说明
+
+生产平台与开发调试使用不同启动入口，不能混用。生产启动使用 `start.bat` 并在服务启动后执行 `health_check.bat`；开发调试可使用 `scripts/start.ps1`，通过 `scripts/stop.ps1` 停止开发服务。API 健康接口为 `http://127.0.0.1:8000/api/v1/health`。真实调度 Worker 只在经授权的配置启用后启动，不会自动创建或重传未知 IDP 上传请求。
 
 ## 验证
 

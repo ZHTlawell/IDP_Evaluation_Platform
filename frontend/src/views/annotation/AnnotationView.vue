@@ -43,7 +43,7 @@ type BillDetail = {
 type Summary = { total: number; annotated: number; unannotated: number; not_required: number; exceptions: number }
 type CatalogType = { code: string; name: string; enabled: boolean }
 type FolderNode = { label: string; path: string; total: number; children: FolderNode[] }
-type DatasetFolders = { dataset_id: string; dataset_name?: string; total: number; folders: FolderNode[] }
+type DatasetFolders = { dataset_id: string; dataset_name?: string; recognition_date?: string; total: number; folders: FolderNode[] }
 type FolderOption = { value: string; label: string; total: number; children?: FolderOption[] }
 
 const route = useRoute()
@@ -68,11 +68,11 @@ function openAnswerSetDialog(){
 }
 async function freezeAnswerSet(){
   if(!snapshotFolderKey.value||!snapshotDate.value||!snapshotName.value.trim())return
-  const [dataset_id,folder_path]=JSON.parse(snapshotFolderKey.value) as [string,string]
+  const [dataset_id,folder_path,folderDate]=JSON.parse(snapshotFolderKey.value) as [string,string,string?]
   snapshotSaving.value=true
   try{
     const result=await apiPost<{total:number;skipped:unknown[];directory:string}>('/answer-sets',{
-      name:snapshotName.value.trim(),dataset_id,folder_path,recognition_date:snapshotDate.value
+      name:snapshotName.value.trim(),dataset_id,folder_path,recognition_date:folderDate||snapshotDate.value
     })
     answerSetDialog.value=false
     ElMessage.success('已创建独立答案集：'+result.total+' 份，跳过 '+result.skipped.length+' 份')
@@ -80,21 +80,21 @@ async function freezeAnswerSet(){
   finally{snapshotSaving.value=false}
 }
 const folderOptions = computed<FolderOption[]>(() => {
-  const encode = (datasetId: string, path: string) => JSON.stringify([datasetId, path])
-  const nested = (datasetId: string, nodes: FolderNode[]): FolderOption[] => nodes.map(node => ({
-    value: encode(datasetId, node.path), label: node.label + ' (' + node.total + ')',
-    total: node.total, children: nested(datasetId, node.children),
+  const encode = (datasetId: string, path: string, date?: string) => JSON.stringify([datasetId, path, date || ''])
+  const nested = (datasetId: string, nodes: FolderNode[], date?: string): FolderOption[] => nodes.map(node => ({
+    value: encode(datasetId, node.path, date), label: node.label + ' (' + node.total + ')',
+    total: node.total, children: nested(datasetId, node.children, date),
   }))
   return folderDatasets.value.map(group => ({
-    value: encode(group.dataset_id, ''), label: (group.dataset_name || '测试集 ' + group.dataset_id.slice(0, 8)) + ' (' + group.total + ')',
-    total: group.total, children: nested(group.dataset_id, group.folders),
+    value: encode(group.dataset_id, '', group.recognition_date), label: (group.dataset_name || '测试集 ' + group.dataset_id.slice(0, 8)) + ' (' + group.total + ')',
+    total: group.total, children: nested(group.dataset_id, group.folders, group.recognition_date),
   }))
 })
-function activeFolder(): { datasetId: string; folder: string } | null {
+function activeFolder(): { datasetId: string; folder: string; date?: string } | null {
   if (!selectedFolderKey.value) return null
   try {
-    const [datasetId, folder] = JSON.parse(selectedFolderKey.value) as [string, string]
-    return { datasetId, folder }
+    const [datasetId, folder, date] = JSON.parse(selectedFolderKey.value) as [string, string, string?]
+    return { datasetId, folder, date }
   } catch { return null }
 }
 const filters = reactive({
@@ -268,6 +268,7 @@ function makeQuery(): string {
   const folder = activeFolder()
   if (folder) {
     params.set('dataset_id', folder.datasetId)
+    if (folder.date) params.set('recognition_date', folder.date)
     if (folder.folder) params.set('folder_path', folder.folder)
   } else if (navigationDatasetId) params.set('dataset_id', navigationDatasetId)
   params.set('page', String(page.value))
@@ -284,6 +285,7 @@ async function loadSummary() {
   const folder = activeFolder()
   if (folder) {
     params.set('dataset_id', folder.datasetId)
+    if (folder.date) params.set('recognition_date', folder.date)
     if (folder.folder) params.set('folder_path', folder.folder)
   } else if (navigationDatasetId) params.set('dataset_id', navigationDatasetId)
   summary.value = await apiGet<Summary>('/bills/summary' + (params.size ? '?' + params : ''))

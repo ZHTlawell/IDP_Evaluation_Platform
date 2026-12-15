@@ -12,6 +12,7 @@ import mimetypes
 import os
 import re
 import tempfile
+import time
 
 from sqlalchemy import case, distinct, func, select, exists
 from sqlalchemy.orm import Session
@@ -46,16 +47,30 @@ def _normalize_relative(raw: str) -> str:
     return path.as_posix()
 
 
+def _io_path(path: Path) -> Path:
+    """Use extended Windows paths only for absolute, normalized local I/O."""
+    if os.name != "nt":
+        return path
+    value = str(path)
+    if value.startswith("\\\\?\\"):
+        return path
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("Expected normalized absolute path")
+    if value.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + value[2:])
+    return Path("\\\\?\\" + value)
+
+
 def _workspace_file(relative_path: str) -> Path:
     normalized = _normalize_relative(relative_path)
-    root = WORKSPACE.resolve()
+    root = _io_path(WORKSPACE.resolve())
     candidate = root.joinpath(*PurePosixPath(normalized).parts)
     current = root
     for part in PurePosixPath(normalized).parts:
         current = current / part
         if current.is_symlink() or getattr(current, "is_junction", lambda: False)():
             raise AnnotationServiceError("Workspace path contains a symlink or junction", 403)
-    resolved = candidate.resolve(strict=True)
+    resolved = _io_path(candidate.resolve(strict=True))
     if not resolved.is_relative_to(root) or not resolved.is_file():
         raise AnnotationServiceError("Workspace artifact is missing or outside workspace", 404)
     return resolved
@@ -834,20 +849,23 @@ def bill_folder_tree(
     """
     conditions = _bill_conditions(dataset_id=dataset_id, recognition_date=recognition_date)
     rows = db.execute(
-        select(SourceFile.dataset_id, SourceFile.relative_path, func.count(Bill.id))
+        select(SourceFile.dataset_id, RecognitionItem.recognition_date, SourceFile.relative_path, func.count(Bill.id))
         .select_from(Bill)
         .join(RecognitionItem, Bill.item_id == RecognitionItem.id)
         .join(SourceFile, RecognitionItem.source_file_id == SourceFile.id)
         .where(*conditions)
-        .group_by(SourceFile.dataset_id, SourceFile.relative_path)
+        .group_by(SourceFile.dataset_id, RecognitionItem.recognition_date, SourceFile.relative_path)
         .order_by(SourceFile.dataset_id, SourceFile.relative_path)
     ).all()
-    dataset_names = dict(db.execute(select(Dataset.id, Dataset.name)).all())
-    datasets: dict[str, dict[str, Any]] = {}
-    for ds_id, relative_path, count in rows:
+    dataset_names = {row.id: (row.name, row.source_root) for row in db.execute(select(Dataset.id, Dataset.name, Dataset.source_root))}
+    datasets: dict[tuple[str, str], dict[str, Any]] = {}
+    for ds_id, date, relative_path, count in rows:
         ds_key = str(ds_id)
-        group = datasets.setdefault(ds_key, {
-            "dataset_id": ds_key, "dataset_name": dataset_names.get(ds_id) or ds_key,
+        name, source_root = dataset_names.get(ds_id, (ds_key, ""))
+        original = PureWindowsPath(source_root).name or name
+        group = datasets.setdefault((ds_key, date), {
+            "dataset_id": ds_key, "recognition_date": date,
+            "dataset_name": f"{original}_{date.replace('-', '')}",
             "total": 0, "folders": {},
         })
         group["total"] += count
@@ -872,7 +890,7 @@ def bill_folder_tree(
         ]
 
     return {"items": [
-        {"dataset_id": key, "dataset_name": value["dataset_name"],
+        {"dataset_id": value["dataset_id"], "recognition_date": value["recognition_date"], "dataset_name": value["dataset_name"],
          "total": value["total"], "folders": to_nodes(value["folders"])}
         for key, value in sorted(datasets.items())
     ]}
@@ -1122,7 +1140,7 @@ def _answer_relative_path(item: RecognitionItem, source: SourceFile, bill: Bill)
 
 
 def _ensure_answer_parent(relative_path: str) -> tuple[Path, Path]:
-    root = WORKSPACE.resolve()
+    root = _io_path(WORKSPACE.resolve())
     normalized = _normalize_relative(relative_path)
     candidate = root.joinpath(*PurePosixPath(normalized).parts)
     parent = candidate.parent
@@ -1133,19 +1151,27 @@ def _ensure_answer_parent(relative_path: str) -> tuple[Path, Path]:
         if current.is_symlink() or getattr(current, "is_junction", lambda: False)():
             raise AnnotationServiceError("Standard-answer directory contains a symlink/junction", 403)
         current.mkdir(exist_ok=True)
-    if not parent.resolve().is_relative_to(root):
+    if not _io_path(parent.resolve()).is_relative_to(root):
         raise AnnotationServiceError("Standard-answer path escaped workspace", 403)
     return parent, candidate
 
 
 def _atomic_write(path: Path, payload: bytes) -> None:
-    fd, temp_name = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".tmp", dir=path.parent)
+    path = _io_path(path.absolute())
+    fd, temp_name = tempfile.mkstemp(prefix=".a-", suffix=".tmp", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temp_name, path)
+        for attempt in range(4):
+            try:
+                os.replace(temp_name, path)
+                break
+            except PermissionError as exc:
+                if attempt == 3 or getattr(exc, 'winerror', None) not in (5, 32, 33):
+                    raise
+                time.sleep((0.05, 0.15, 0.3)[attempt])
     except Exception:
         try:
             os.unlink(temp_name)

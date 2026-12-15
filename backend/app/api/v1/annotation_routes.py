@@ -115,6 +115,12 @@ def annotation_save(
         emit_event("annotation", "annotation_saved", bill_id=str(bill_id),
                    stage="save", status="SUCCEEDED")
         return {"data": result}
+    except OSError as exc:
+        db.rollback()
+        emit_event("annotation", "annotation_save_failed", level="ERROR",
+                   bill_id=str(bill_id), stage="save", status="FAILED",
+                   error_code="ANSWER_IO_ERROR", exception=exc)
+        raise HTTPException(503, "Standard answer file unavailable; check local path, permissions or file occupation") from exc
     except service.AnnotationServiceError as exc:
         _raise_service_error(exc)
 

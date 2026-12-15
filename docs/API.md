@@ -537,3 +537,7 @@ summary 新增：
 - 详细设计、配置、轮换与安全限制见 `docs/PHASE13_LOGGING.md`。
 
 Phase 13 补充：`GET /api/v1/system/logs` 与 `/export` 均支持 `operation` 参数（平台路由固定函数名），并返回可选 `operation` 和 `process_id` 等脱敏定位字段；原始 URL/query 参数不会进入日志。
+
+## Phase 12.13 导出下载地址兼容
+
+`downloadUrl` 支持原有绝对 HTTP(S) 地址及以单个 `/` 开头的根相对路径。后者仅使用当前任务 API 环境的 scheme 和 authority 补全，不拼接 admin-api 前缀，不重新编码签名参数。拒绝协议相对地址、反斜杠、控制字符、片段和非法协议；下载继续执行原有 TLS/HTTP 白名单、无 Bearer、禁止重定向、ZIP 校验。历史 REQUEST_UNKNOWN 不自动重试。仅离线验证，不代表客户真实下载已验收。

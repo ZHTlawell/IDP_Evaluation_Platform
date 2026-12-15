@@ -262,3 +262,28 @@ def test_legacy_json_slot_uses_result_wire_contract():
     assert build_export_request(case_nos=("CLAIM-TEST",), content_type=ExportContent.VERIFICATION_RESULTS) == {
         "caseNos": ["CLAIM-TEST"], "contentType": "RESULT", "format": "JSON"
     }
+
+
+@pytest.mark.parametrize("kind", [ExportContent.RESULT, ExportContent.PREPROCESSED])
+def test_relative_export_url_preserves_signed_query(kind):
+    relative = "/minio/demo/result.zip?X-Amz-Signature=fake%2Bvalue&x=1&x=2"
+    fake = FakeTransport(response=export_body(download_url=relative))
+    receipt = operations(fake).export(case_nos=("CLAIM-20000101000001",), content_type=kind)
+    assert receipt.download_url == "https://idp.example.test" + relative
+    assert len(fake.requests) == 1
+
+
+@pytest.mark.parametrize("url", ["//other.example.test/a.zip", "/\\other.example.test/a.zip",
+    "minio/a.zip", "file:///a.zip", "/minio/a.zip#fragment",
+    "/minio/a.zip?x=\nvalue", "https://user:pw@idp.example.test/a.zip"])
+def test_unsafe_export_urls_rejected(url):
+    fake = FakeTransport(response=export_body(download_url=url))
+    with pytest.raises(ContractError):
+        operations(fake).export(case_nos=("CLAIM-20000101000001",), content_type=ExportContent.RESULT)
+    assert len(fake.requests) == 1
+
+
+def test_relative_export_without_environment_rejected():
+    with pytest.raises(ContractError):
+        parse_export(export_body(download_url="/minio/a.zip"),
+                     case_nos=("CLAIM-20000101000001",), content_type=ExportContent.RESULT)

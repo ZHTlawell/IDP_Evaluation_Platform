@@ -50,11 +50,20 @@ def customer_directory(raw: str) -> Path:
         customer_access_allowed()
         if item.is_symlink() or getattr(item, "is_junction", lambda: False)():
             raise CustomerAccessDenied("Customer source symlinks/junctions are forbidden")
+    # Resolve the authorized drive root independently: Windows SMB mappings
+    # may canonicalize X: to a UNC share. Never accept a user-supplied UNC.
+    root = folder.parents[-1] if folder.parents else folder
+    customer_access_allowed()
+    resolved_root = PureWindowsPath(str(root.resolve(strict=True)))
     customer_access_allowed()
     resolved = folder.resolve(strict=True)
-    if PureWindowsPath(str(resolved)).drive.upper() != "X:":
+    target = PureWindowsPath(str(resolved))
+    if (not resolved_root.is_absolute()
+            or not (resolved_root.drive.upper() == "X:" or resolved_root.drive.startswith("\\\\"))
+            or not target.is_relative_to(resolved_root)):
         raise CustomerAccessDenied("Customer source redirects outside X drive")
     customer_access_allowed()
     if not resolved.is_dir():
         raise CustomerAccessDenied("Customer folder does not exist")
-    return resolved
+    # Keep the authorized drive spelling for persisted datasets and picker results.
+    return folder

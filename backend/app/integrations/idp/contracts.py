@@ -97,7 +97,7 @@ def build_export_request(*, case_nos: tuple[str, ...], content_type: ExportConte
 
 
 def parse_export(body: Any, *, case_nos: tuple[str, ...],
-                 content_type: ExportContent) -> ExportReceipt:
+                 content_type: ExportContent, base_url: str | None = None) -> ExportReceipt:
     if not isinstance(body, Mapping) or body.get("code") != 0:
         raise ContractError("Export response outer code must equal 0")
     data = _unwrap(body)
@@ -115,9 +115,24 @@ def parse_export(body: Any, *, case_nos: tuple[str, ...],
     if status == "SUCCEEDED" or download_url not in (None, ""):
         if not isinstance(download_url, str) or not download_url.strip():
             raise ContractError("Export response missing downloadUrl")
-        parsed = urlsplit(download_url)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+        # Root-relative signed paths belong to the frozen API environment origin.
+        # Do not join against its /admin-api prefix or re-encode the signed query.
+        if any(ord(ch) <= 32 or ord(ch) == 127 for ch in download_url) or "\\" in download_url or "#" in download_url:
             raise ContractError("Export downloadUrl is malformed")
+        try:
+            if download_url.startswith("/"):
+                if download_url.startswith("//") or not base_url:
+                    raise ContractError("Export downloadUrl is malformed")
+                origin = urlsplit(base_url)
+                if origin.scheme not in {"http", "https"} or not origin.hostname or origin.username or origin.password:
+                    raise ContractError("Export base URL is malformed")
+                download_url = f"{origin.scheme}://{origin.netloc}{download_url}"
+            parsed = urlsplit(download_url)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+                raise ContractError("Export downloadUrl is malformed")
+            _ = parsed.port
+        except ValueError as exc:
+            raise ContractError("Export downloadUrl is malformed") from None
     else:
         download_url = ""
     if status == "SUCCEEDED" or expire_at is not None:

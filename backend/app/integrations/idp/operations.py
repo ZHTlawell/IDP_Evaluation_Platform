@@ -90,4 +90,5 @@ class IDPOperations:
         response = self.transport.request(
             "POST", self._url("ai/open/v1/idp/exports"), headers=self.auth, json=payload,
         )
-        return parse_export(response.body, case_nos=case_nos, content_type=content_type)
+        return parse_export(response.body, case_nos=case_nos, content_type=content_type,
+                            base_url=self.base)

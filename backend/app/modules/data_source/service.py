@@ -166,7 +166,12 @@ def scan_dataset(db: Session, dataset: Dataset, *, base: Path | None = None) -> 
                 candidate = current_path / name
                 if candidate.is_symlink() or getattr(candidate, "is_junction", lambda: False)():
                     raise SourceError("Symlinks/junctions forbidden in source tree")
-                if not candidate.resolve().is_relative_to(directory):
+                if customer:
+                    customer_access_allowed()
+                resolved_candidate = candidate.resolve()
+                if customer:
+                    customer_access_allowed()
+                if not resolved_candidate.is_relative_to(directory.resolve()):
                     raise SourceError("Source path escapes permitted directory")
             for name in sorted(filenames):
                 if customer:

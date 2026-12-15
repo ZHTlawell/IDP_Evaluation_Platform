@@ -7,6 +7,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $lock = Enter-ServiceLock $root
 $created = @()
 try {
+    if (Test-Path -LiteralPath (Join-Path $root 'workspace\recovery\reset.pending')) { throw 'Interrupted reset: reconcile recovery archive before starting' }
     & (Join-Path $PSScriptRoot 'preflight.ps1') -Mode Development
     $python = Join-Path $root '.venv\Scripts\python.exe'
     $frontend = Join-Path $root 'frontend'

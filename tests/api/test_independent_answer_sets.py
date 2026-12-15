@@ -102,3 +102,25 @@ def test_cross_run_row_matching_is_conservative():
         row_relations(table([{"v":"incorrect"},{"v":"B"}]),expected)
     with pytest.raises(EvaluationError,match="ROW_MAPPING_REVIEW_REQUIRED"):
         row_relations(table([{"v":"A"},{"v":"A"}]),table([{"v":"A"},{"v":"A"}]))
+
+
+def test_create_answer_set_long_path(annotation_env):
+    from app.modules.annotation import service as ann
+    client, workspace, ids, _, _ = annotation_env
+    with Session(ids["engine"]) as db:
+        item = db.get(RecognitionItem, ids["item"])
+        source = db.get(SourceFile, item.source_file_id)
+        dataset = source.dataset_id
+        source.relative_path = "/".join(["a"*90]*3) + "/fixture.pdf"
+        for exc in db.scalars(select(RecognitionException)):
+            exc.status = "RESOLVED"
+        db.commit()
+    saved = client.put(f"/api/v1/bills/{ids['bill']}/annotation", json={
+        "expected_version": 0, "values": {"id:f-001": "correct"}
+    })
+    assert saved.status_code == 200, saved.text
+    response = client.post("/api/v1/answer-sets", json={
+        "name": "long-path", "dataset_id": dataset, "recognition_date": "2026-12-03"
+    })
+    assert response.status_code == 201, response.text
+    assert response.json()["data"]["total"] == 1

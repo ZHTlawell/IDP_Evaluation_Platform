@@ -50,14 +50,14 @@ def _workspace_file(relative: str) -> Path:
         part in {"", ".", ".."} for part in posix.parts
     ):
         raise EvaluationServiceError("Artifact path is unsafe", 403)
-    root = WORKSPACE.resolve()
+    root = annotation_service._io_path(WORKSPACE.resolve())
     current = root
     for part in posix.parts:
         current = current / part
         if current.is_symlink() or getattr(current, "is_junction", lambda: False)():
             raise EvaluationServiceError("Artifact path contains symlink/junction", 403)
     try:
-        resolved = current.resolve(strict=True)
+        resolved = annotation_service._io_path(current.resolve(strict=True))
     except OSError as exc:
         raise EvaluationServiceError("Artifact file is missing", 409) from exc
     if not resolved.is_relative_to(root) or not resolved.is_file():
@@ -74,7 +74,10 @@ def _sha256(path: Path) -> str:
 
 
 def _load_json(relative: str, expected_hash: str, label: str) -> dict[str, Any]:
-    path = _workspace_file(relative)
+    try:
+        path = _workspace_file(relative)
+    except EvaluationServiceError as exc:
+        raise EvaluationServiceError(f"{label}: {exc}", exc.status_code) from exc
     actual_hash = _sha256(path)
     if actual_hash != expected_hash:
         raise EvaluationServiceError(f"{label} hash mismatch; evaluation is blocked", 409)

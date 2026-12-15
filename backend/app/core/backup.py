@@ -20,17 +20,35 @@ from app.core.settings import WORKSPACE, get_database_path
 
 CONTENT_DIRS = (
     "datasets", "exports", "imports", "reports", "staging",
-    "standard_answers", "test-data",
+    "standard_answers", "answer_sets", "preview_samples", "test-data",
 )
 MANIFEST_NAME = "manifest.json"
 MAX_MANIFEST_FILES = 200000
 
 
+def _io_path(path: Path) -> Path:
+    if os.name != "nt":
+        return path
+    path = path.absolute()
+    value = str(path)
+    if ".." in path.parts:
+        raise ValueError("Expected normalized absolute path")
+    if value.startswith("\\\\?\\"):
+        return path
+    if value.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + value[2:])
+    return Path("\\\\?\\" + value)
+
+
+def _walk_error(error: OSError) -> None:
+    raise error
+
+
 def _safe_directory(path: Path, root: Path) -> None:
     if not path.is_relative_to(root):
         raise ValueError("Workspace backup path escaped its root")
-    current = root
-    if root.is_symlink() or getattr(root, "is_junction", lambda: False)():
+    current = _io_path(root)
+    if current.is_symlink() or getattr(current, "is_junction", lambda: False)():
         raise ValueError("Workspace root must not be a symlink/junction")
     for part in path.relative_to(root).parts:
         current = current / part
@@ -41,7 +59,7 @@ def _safe_directory(path: Path, root: Path) -> None:
 def _digest(path: Path) -> tuple[str, int]:
     hash_obj = hashlib.sha256()
     size = 0
-    with path.open("rb") as handle:
+    with _io_path(path).open("rb") as handle:
         for block in iter(lambda: handle.read(1024 * 1024), b""):
             hash_obj.update(block)
             size += len(block)
@@ -49,6 +67,7 @@ def _digest(path: Path) -> tuple[str, int]:
 
 
 def _copy_and_hash(source: Path, target: Path) -> dict[str, int | str]:
+    source, target = _io_path(source), _io_path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     hash_obj = hashlib.sha256()
     size = 0
@@ -63,14 +82,15 @@ def _copy_and_hash(source: Path, target: Path) -> dict[str, int | str]:
 
 
 def _workspace_entries(root: Path):
+    root = _io_path(root)
     for dirname in CONTENT_DIRS:
-        folder = root / dirname
+        folder = _io_path(root / dirname)
         _safe_directory(folder, root)
         if not folder.exists():
             continue
         if not folder.is_dir():
             raise ValueError(f"Workspace content is not a directory: {dirname}")
-        for current_dir, dirnames, filenames in os.walk(folder, followlinks=False):
+        for current_dir, dirnames, filenames in os.walk(folder, followlinks=False, onerror=_walk_error):
             current = Path(current_dir)
             _safe_directory(current, root)
             for name in sorted(dirnames):
@@ -85,9 +105,9 @@ def _workspace_entries(root: Path):
 
 def create_snapshot(root: Path = WORKSPACE, *, database: Path | None = None) -> Path:
     """Create a closed-workspace snapshot and SHA256 manifest in recovery/snapshots."""
-    root = Path(root)
+    root = _io_path(Path(root))
     _safe_directory(root, root)
-    db_path = database if database is not None else get_database_path()
+    db_path = _io_path(database if database is not None else get_database_path())
     if not db_path.is_relative_to(root):
         raise ValueError("Database path outside C workspace")
     _safe_directory(db_path, root)
@@ -126,7 +146,7 @@ def create_snapshot(root: Path = WORKSPACE, *, database: Path | None = None) -> 
             json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2), encoding="utf-8"
         )
         verify_snapshot(snapshot)
-        return snapshot
+        return Path(str(snapshot).removeprefix('\\\\?\\')) if os.name == 'nt' and not str(snapshot).startswith('\\\\?\\UNC\\') else snapshot
     except Exception:
         # Failed snapshots are deliberately retained for forensic inspection.
         (snapshot / "INCOMPLETE").write_text("Snapshot creation failed", encoding="utf-8")
@@ -135,7 +155,7 @@ def create_snapshot(root: Path = WORKSPACE, *, database: Path | None = None) -> 
 
 def verify_snapshot(snapshot: Path) -> dict[str, int | str]:
     """Verify every manifest entry, reject escapes and extra/missing content."""
-    snapshot = Path(snapshot)
+    snapshot = _io_path(Path(snapshot))
     _safe_directory(snapshot, snapshot)
     manifest_file = snapshot / MANIFEST_NAME
     if not manifest_file.is_file():
@@ -149,7 +169,7 @@ def verify_snapshot(snapshot: Path) -> dict[str, int | str]:
     if not isinstance(items, dict) or not items or "database/platform.db" not in items:
         raise ValueError("Snapshot must contain database/platform.db")
     actual: set[str] = set()
-    for current, dirs, names in os.walk(snapshot, followlinks=False):
+    for current, dirs, names in os.walk(snapshot, followlinks=False, onerror=_walk_error):
         folder = Path(current)
         _safe_directory(folder, snapshot)
         for name in dirs:
@@ -184,8 +204,10 @@ def verify_snapshot(snapshot: Path) -> dict[str, int | str]:
 
 def restore_to_empty(snapshot: Path, destination: Path) -> Path:
     """Offline restore to a *new empty* local directory; never overwrite a live workspace."""
+    snapshot = _io_path(Path(snapshot))
     verify_snapshot(snapshot)
-    destination = Path(destination)
+    original_destination = Path(destination)
+    destination = _io_path(original_destination)
     if destination.exists():
         raise FileExistsError("Restore destination must not exist")
     # Reject parent aliases too: never materialize a restore through a junction.
@@ -198,7 +220,7 @@ def restore_to_empty(snapshot: Path, destination: Path) -> Path:
         for relative in manifest["files"]:
             src = snapshot.joinpath(*relative.split("/"))
             _copy_and_hash(src, destination.joinpath(*relative.split("/")))
-        return destination
+        return original_destination
     except Exception:
         (destination / "INCOMPLETE_RESTORE").write_text("Restore failed", encoding="utf-8")
         raise

@@ -98,3 +98,21 @@ def test_snapshot_wal_mode_closes_handles_before_manifest_scan(tmp_path):
     assert actual == {"manifest.json", "database/platform.db"}
     with closing(sqlite3.connect(snapshot / "database" / "platform.db")) as db:
         assert db.execute("SELECT value FROM checks").fetchone() == (42,)
+
+
+def test_long_path_backup_and_restore(tmp_path):
+    from app.core.backup import _io_path
+    root = tmp_path / "workspace"
+    database = root / "database" / "platform.db"
+    database.parent.mkdir(parents=True)
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TABLE sample (id INTEGER)")
+    relative = Path("answer_sets") / ("a" * 100) / ("b" * 100) / ("c" * 100) / ("d" * 100) / "日本語.json"
+    source = _io_path(root / relative)
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"fixture")
+    assert len(str(source)) > 350
+    snapshot = create_snapshot(root, database=database)
+    assert verify_snapshot(snapshot)["files"] == 2
+    restored = restore_to_empty(snapshot, tmp_path / "restored")
+    assert _io_path(restored / relative).read_bytes() == b"fixture"

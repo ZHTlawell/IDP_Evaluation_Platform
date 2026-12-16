@@ -4,7 +4,7 @@ import PanZoomViewport from './PanZoomViewport.vue'
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 GlobalWorkerOptions.workerSrc = workerUrl
-const props = defineProps<{url:string; zoom:number; rotation:number}>()
+const props = defineProps<{url:string; rotation:number}>()
 const emit = defineEmits<{zoom:[value:number];reset:[]}>()
 function selectPage(index: number) {
   if (index === active.value) return
@@ -12,6 +12,10 @@ function selectPage(index: number) {
   emit('reset')
 }
 const imageViewport = ref<InstanceType<typeof PanZoomViewport> | null>(null)
+defineExpose({
+  zoomBy: (step: number) => imageViewport.value?.zoomBy(step),
+  resetView: () => imageViewport.value?.resetView(),
+})
 const sizes = ref<{width:number;height:number}[]>([])
 const pages = ref<string[]>([])
 const active = ref(0)
@@ -54,7 +58,7 @@ onBeforeUnmount(()=>{generation++;void task?.destroy().catch(()=>{})})
     </aside>
     <div class="pdf-page">
       <PanZoomViewport :key="props.url + ':' + active" ref="imageViewport"
-        :zoom="zoom" :rotation="rotation" :reset-key="props.url + ':' + active"
+        :rotation="rotation" :reset-key="props.url + ':' + active"
         viewport-label="PDF 页面预览区域" @zoom="emit('zoom', $event)">
         <img v-if="pages[active]" :src="pages[active]" alt="PDF 页面"/>
         <template #empty><span>{{error?'PDF 加载失败':loading?'正在加载 PDF…':'暂无页面'}}</span></template>

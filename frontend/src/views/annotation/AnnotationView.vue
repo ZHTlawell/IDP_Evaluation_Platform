@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import PdfPreview from './PdfPreview.vue'
@@ -130,6 +130,8 @@ const zoom = ref(1)
 const rotation = ref(0)
 const viewerRef = ref<HTMLElement | null>(null)
 const rasterViewport = ref<InstanceType<typeof PanZoomViewport> | null>(null)
+const pdfViewport = ref<InstanceType<typeof PdfPreview> | null>(null)
+const currentViewport = () => rasterViewport.value ?? pdfViewport.value
 const pendingBillId = ref('')
 const switchDialog = ref(false)
 const advancedFilters = ref(false)
@@ -403,6 +405,7 @@ function clearEditor() {
   activeImageIndex.value = 0
   zoom.value = 1
   rotation.value = 0
+  currentViewport()?.resetView()
   activeCandidateKey.value = ''
 }
 
@@ -655,9 +658,9 @@ function formatSize(size: number): string {
 }
 
 function rotateImage() { rotation.value = (rotation.value + 90) % 360 }
-function resetImage() { zoom.value = 1; rotation.value = 0; void nextTick(() => rasterViewport.value?.centerView()) }
-function zoomIn() { zoom.value = Math.min(zoom.value + 0.15, 5) }
-function zoomOut() { zoom.value = Math.max(zoom.value - 0.15, 0.25) }
+function resetImage() { zoom.value = 1; rotation.value = 0; currentViewport()?.resetView() }
+function zoomIn() { currentViewport()?.zoomBy(0.15) }
+function zoomOut() { currentViewport()?.zoomBy(-0.15) }
 function loadedImage(event: Event) {
   const img = event.target as HTMLImageElement
   rasterViewport.value?.registerSize(img.naturalWidth, img.naturalHeight)
@@ -850,9 +853,9 @@ onUnmounted(() => {
           </div>
           <div ref="viewerRef" class="image-stage">
             <template v-if="selectedImage">
-              <PdfPreview v-if="selectedImage.name.toLowerCase().endsWith('.pdf')" :url="selectedImage.url" :zoom="zoom" :rotation="rotation" @zoom="wheelZoom" @reset="resetImage"/>
+              <PdfPreview v-if="selectedImage.name.toLowerCase().endsWith('.pdf')" ref="pdfViewport" :url="selectedImage.url" :rotation="rotation" @zoom="wheelZoom" @reset="resetImage"/>
               <PanZoomViewport v-else :key="selectedImage.id" ref="rasterViewport"
-                :zoom="zoom" :rotation="rotation" :reset-key="selectedImage.id"
+                :rotation="rotation" :reset-key="selectedImage.id"
                 viewport-label="图片预览区域" @zoom="wheelZoom">
                 <img :src="selectedImage.url" :alt="selectedImage.name" @load="loadedImage"/>
               </PanZoomViewport>

@@ -6,6 +6,7 @@ import PdfPreview from './PdfPreview.vue'
 import PanZoomViewport from './PanZoomViewport.vue'
 import ListPagination from '../../components/ListPagination.vue'
 import { apiGet, apiPost, apiPut } from '../../api/client'
+import { hasModelDisagreement } from '../../utils/modelConsistency'
 
 type Bill = {
   id: string; stem: string; bill_type: string | null
@@ -136,6 +137,7 @@ const focusMode = ref(false)
 const fieldSearch = ref('')
 const fieldView = ref<'all' | 'changed' | 'empty'>('all')
 const onlyReview = ref(false)
+const onlyModelDisagreement = ref(false)
 const activeCandidateKey = ref('')
 const showBillStrip = ref(true)
 const showFieldCompare = ref(false)
@@ -144,7 +146,8 @@ const changedFieldCount = computed(() => detail.value?.fields.filter(field => fi
 const visibleFields = computed(() => (detail.value?.fields ?? []).filter(field => {
   const text = fieldSearch.value.trim().toLocaleLowerCase()
   const matches = !text || [field.name, field.key].some(v => v.toLocaleLowerCase().includes(text))
-  if (!matches || (onlyReview.value && !field.needReview)) return false
+  if (!matches || (onlyReview.value && !field.needReview) ||
+      (onlyModelDisagreement.value && !hasModelDisagreement(field.candidates))) return false
   if (fieldView.value === 'changed') return fieldValues[field.key] !== originalValues.value[field.key]
   if (fieldView.value === 'empty') return !(fieldValues[field.key] ?? '').trim()
   return true
@@ -154,8 +157,29 @@ const tableReviewCount = computed(() => (detail.value?.tables ?? []).reduce(
   (count, table) => count + table.rows.reduce(
     (subtotal, row) => subtotal + (row.review_columns?.length ?? 0), 0), 0))
 const reviewCount = computed(() => ordinaryReviewCount.value + tableReviewCount.value)
+const ordinaryDisagreementCount = computed(() => (detail.value?.fields ?? [])
+  .filter(field => hasModelDisagreement(field.candidates)).length)
+const tableDisagreementCount = computed(() => (originalTables.value ?? []).reduce((count, table) =>
+  count + table.rows.reduce((subtotal, row) =>
+    subtotal + table.columns.filter(column => row.row_kind !== 'ADDED' && hasModelDisagreement(row.candidates?.[column])).length, 0), 0))
+const modelDisagreementCount = computed(() => ordinaryDisagreementCount.value + tableDisagreementCount.value)
+function visibleTableColumns(table: TableView): string[] {
+  if (!onlyModelDisagreement.value) return table.columns
+  return table.columns.filter(column => table.rows.some(row =>
+    (!onlyReview.value || row.review_columns?.includes(column)) &&
+    hasModelDisagreement(row.candidates?.[column])))
+}
+function showTableCell(row: TableRow, column: string): boolean {
+  // Preserve existing onlyReview behavior: it filters rows, not individual cells.
+  if (!onlyModelDisagreement.value) return true
+  return (!onlyReview.value || Boolean(row.review_columns?.includes(column))) &&
+    hasModelDisagreement(row.candidates?.[column])
+}
 function visibleTableRows(table: TableView): TableRow[] {
-  return onlyReview.value ? table.rows.filter(row => (row.review_columns?.length ?? 0) > 0) : table.rows
+  if (!onlyModelDisagreement.value) {
+    return onlyReview.value ? table.rows.filter(row => (row.review_columns?.length ?? 0) > 0) : table.rows
+  }
+  return table.rows.filter(row => table.columns.some(column => showTableCell(row, column)))
 }
 function modelCandidates(row: TableRow, column: string): ModelCandidate[] {
   return row.candidates?.[column] ?? []
@@ -843,7 +867,9 @@ onUnmounted(() => {
             <div class="review-toolbar">
               <el-tag effect="plain" size="small">全部字段 {{detail.fields.length}}</el-tag>
               <el-tag effect="plain" size="small" type="danger">待确认 {{reviewCount}}</el-tag>
+              <el-tag effect="plain" size="small" type="warning">模型不一致 {{modelDisagreementCount}}</el-tag>
               <el-switch v-model="onlyReview" size="small" active-text="仅展示待确认字段" aria-label="仅展示待确认字段"/>
+              <el-switch v-model="onlyModelDisagreement" size="small" active-text="仅展示模型不一致字段" aria-label="仅展示模型不一致字段"/>
             </div>
             <div class="field-tabs">
               <button :class="{ active: activeTab === 'fields' }" @click="activeTab = 'fields'">普通字段 <span>{{ detail.fields.length }}</span></button>
@@ -864,6 +890,7 @@ onUnmounted(() => {
                 <div v-for="field in visibleFields" :key="field.key" class="field-row" :class="{'field-modified':valueChanged(field)}">
                   <label>{{ field.name }}
                     <small v-if="field.needReview" class="review-field-badge">待确认</small>
+                    <small v-if="hasModelDisagreement(field.candidates)" class="review-field-badge">模型不一致</small>
                     <small v-if="valueChanged(field)" class="field-change-badge">已修改</small>
                   </label>
                   <div>
@@ -884,16 +911,16 @@ onUnmounted(() => {
                   </div>
                 </div>
                 <el-empty v-if="!detail.fields.length" description="JSON 中没有普通字段"/>
-                <el-empty v-else-if="!visibleFields.length" :description="onlyReview ? '没有待确认的普通字段' : '没有符合筛选条件的字段'"/>
+                <el-empty v-else-if="!visibleFields.length" :description="onlyModelDisagreement ? '没有符合条件的模型不一致普通字段' : onlyReview ? '没有待确认的普通字段' : '没有符合筛选条件的字段'"/>
               </div>
             </template>
             <div v-else class="table-list">
-              <div v-for="table in tableDrafts" :key="table.table_key" class="table-editor">
+              <div v-for="table in tableDrafts.filter(t => !onlyModelDisagreement || visibleTableColumns(t).length > 0)" :key="table.table_key" class="table-editor">
                 <div class="table-editor-heading">
                   <div>
                     <strong>{{ table.tableName }}</strong>
                     <el-tag size="small" effect="plain">{{ table.rows.length }} 行</el-tag>
-                    <el-tag size="small" type="info">{{ table.columns.length }} 列</el-tag>
+                    <el-tag size="small" type="info">{{ visibleTableColumns(table).length }} 列</el-tag>
                   </div>
                   <el-button v-if="table.editable" size="small" type="primary" plain
                     :disabled="!canEdit" @click="addTableRow(table)">新增行</el-button>
@@ -904,8 +931,8 @@ onUnmounted(() => {
                 <el-alert v-else-if="table.blocked_reason === 'TABLE_SCHEMA_INVALID'"
                   title="表格存在行，但没有可编辑业务列；已记录 JSON_SCHEMA_INVALID，暂不允许修改。"
                   type="warning" :closable="false" show-icon class="table-zero-alert"/>
-                <el-table v-if="table.columns.length" :data="visibleTableRows(table)" border size="small" :row-class-name="({row}: {row:TableRow})=>row.row_kind === 'ADDED' ? 'added-answer-row' : ''"
-                  :empty-text="onlyReview ? '没有待确认的表格单元格' : '当前答案没有有效行，可按原始列结构新增行'">
+                <el-table v-if="visibleTableColumns(table).length" :data="visibleTableRows(table)" border size="small" :row-class-name="({row}: {row:TableRow})=>row.row_kind === 'ADDED' ? 'added-answer-row' : ''"
+                  :empty-text="onlyModelDisagreement ? '没有符合条件的模型不一致单元格' : onlyReview ? '没有待确认的表格单元格' : '当前答案没有有效行，可按原始列结构新增行'">
                   <el-table-column label="行关联" width="112" fixed="left">
                     <template #default="{ row }">
                       <el-tag size="small" :type="row.row_kind === 'ADDED' ? 'warning' : 'info'">
@@ -914,10 +941,10 @@ onUnmounted(() => {
                       <small class="row-id-hint" :title="row.row_id || row.client_row_id">{{ (row.row_id || row.client_row_id || '').slice(0,8) }}</small>
                     </template>
                   </el-table-column>
-                  <el-table-column v-for="column in table.columns" :key="column"
+                  <el-table-column v-for="column in visibleTableColumns(table)" :key="column"
                     :label="column" min-width="145">
                     <template #default="{ row }">
-                      <div :class="{'review-table-cell':row.review_columns?.includes(column)}">
+                      <div v-if="showTableCell(row, column)" :class="{'review-table-cell':row.review_columns?.includes(column),'model-disagreement-cell':hasModelDisagreement(row.candidates?.[column])}">
                         <template v-if="modelCandidates(row, column).length > 1">
                           <el-input v-model="row.cells[column]" size="small" :readonly="!canEdit || !table.editable"
                             @focus="activeCandidateKey=tableCandidateKey(table,row,column)"
@@ -960,6 +987,7 @@ onUnmounted(() => {
                 </div>
               </div>
               <el-empty v-if="!tableDrafts.length" description="JSON 中没有表格字段"/>
+              <el-empty v-else-if="onlyModelDisagreement && !tableDrafts.some(table => visibleTableColumns(table).length)" description="没有符合条件的模型不一致表格字段"/>
               <p class="table-hint">行关联仅保存在 C 平台内部；标准答案 JSON 只写入原有表格结构，不新增列或内部关联字段。</p>
             </div>
             <div class="annotation-actions">
@@ -1205,7 +1233,8 @@ onUnmounted(() => {
 .manual-type-select { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:9px 12px; border:1px solid var(--el-border-color-light); border-radius:6px; margin-bottom:11px; font-size:12px; }
 .manual-type-select span { flex:1; min-width:240px; }
 .review-toolbar {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--el-border-color-lighter);}
-.review-toolbar .el-switch {margin-left:auto;}
+.review-toolbar .el-switch {margin-left:0;}
+.review-toolbar .el-switch:nth-last-child(2) {margin-left:auto;}
 .review-field-badge {font-size:10px;color:#e6a23c;margin-left:6px;}
 .review-table-cell {border-radius:4px;box-shadow:inset 0 0 0 1px #e6a23c;padding:2px;}
 .model-candidate-list {max-height:190px;overflow-y:auto;border:1px solid var(--el-border-color-light);border-radius:4px;margin-top:3px;background:var(--el-bg-color);}

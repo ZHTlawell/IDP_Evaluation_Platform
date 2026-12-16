@@ -132,7 +132,9 @@ def _validate_row_relations(
     all_relations: list[dict[str, Any]] = []
     for source_spec, answer_spec in zip(source_specs, answer_specs):
         key = source_spec["table_key"]
-        if key != answer_spec["table_key"] or source_spec["columns"] != answer_spec["columns"]:
+        if key != answer_spec["table_key"] or (
+            answer_spec["rows"] and source_spec["columns"] != answer_spec["columns"]
+        ):
             raise EvaluationServiceError(f"ROW_MAPPING_INVALID: table schema changed for {key}", 409)
         source_rows = source_spec["rows"]
         answer_rows = answer_spec["rows"]

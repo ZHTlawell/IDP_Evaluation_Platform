@@ -470,7 +470,8 @@ async function requestSelect(id: string) {
 }
 
 async function saveCurrent(showMessage = true) {
-  if (!detail.value || !canEdit.value) return false
+  if (!detail.value || !canEdit.value || saving.value) return false
+  const billId = detail.value.id
   saving.value = true
   try {
     const values: Record<string, unknown> = {}
@@ -494,9 +495,19 @@ async function saveCurrent(showMessage = true) {
       '/bills/' + detail.value.id + '/annotation',
       { expected_version: detail.value.version, values, table_edits }
     )
+    if (detail.value?.id === billId) {
+      detail.value.version = result.version
+    }
     if (showMessage) ElMessage.success('标准答案已保存，版本 V' + result.version)
-    await loadDetail(detail.value.id)
-    await loadBills(true)
+    try {
+      await loadDetail(billId)
+      await loadBills(true)
+    } catch {
+      ElMessage.warning('标准答案已保存，但页面刷新失败，请重新加载页面后继续标注')
+      // Do not allow stale row drafts to be submitted again.
+      detail.value = null
+      return false
+    }
     return true
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '保存失败')

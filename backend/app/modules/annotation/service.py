@@ -429,8 +429,9 @@ def _build_table_contexts(
         contexts: list[dict[str, Any]] = []
         for source_spec, answer_spec in zip(source_specs, answer_specs):
             if (source_spec["table_key"] != answer_spec["table_key"]
-                    or source_spec["columns"] != answer_spec["columns"]
-                    or source_spec["row_format"] != answer_spec["row_format"]):
+                    or (answer_spec["rows"] and (
+                        source_spec["columns"] != answer_spec["columns"]
+                        or source_spec["row_format"] != answer_spec["row_format"]))):
                 raise AnnotationServiceError(
                     f"ROW_MAPPING_INVALID: table schema changed for '{source_spec['table_key']}'", 409
                 )

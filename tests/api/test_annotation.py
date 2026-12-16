@@ -787,3 +787,24 @@ def test_custom_evaluation_applies_selected_fields_only(annotation_env):
     assert "needReview=true/1" in html.text
     assert "语义状态：CONFIRMED" in html.text
     assert "needReview" in html.text
+
+
+def test_delete_all_rows_can_reload_and_save_again(annotation_env):
+    client, workspace, ids, source_bytes, _ = annotation_env
+    url = f"/api/v1/bills/{ids['bill']}/annotation"
+    detail = client.get(url).json()["data"]
+    key = detail["tables"][0]["table_key"]
+    columns = detail["tables"][0]["columns"]
+    response = client.put(url, json={"expected_version": 0, "values": {},
+        "table_edits": [{"table_key": key, "rows": []}]})
+    assert response.status_code == 200, response.text
+    refreshed = client.get(url)
+    assert refreshed.status_code == 200, refreshed.text
+    table = refreshed.json()["data"]["tables"][0]
+    assert table["columns"] == columns
+    assert table["rows"] == []
+    assert len(table["deleted_rows"]) == 2
+    response = client.put(url, json={"expected_version": 1, "values": {}, "table_edits": []})
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["version"] == 2
+    assert (workspace / "exports/result/claim_D1.json").read_bytes() == source_bytes

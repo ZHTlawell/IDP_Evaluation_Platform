@@ -697,15 +697,16 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <el-alert v-if="navigationDatasetId" type="info" :closable="false" title="当前页面已按测试集 ID 筛选账票；切换日期时仍只显示该测试集记录。"/>
-  <section class="page-heading">
+  <div class="annotation-page" :class="{ 'is-focused': focusMode }">
+  <el-alert v-if="navigationDatasetId && !focusMode" type="info" :closable="false" title="当前页面已按测试集 ID 筛选账票；切换日期时仍只显示该测试集记录。"/>
+  <section v-show="!focusMode" class="page-heading">
     <div>
       <h1>标准答案标注</h1>
       <p>按识别日期、源文件和账票定位，复核识别 JSON 并维护独立标准答案</p>
     </div>
     <div class="heading-actions">
 
-      <el-button size="small" @click="focusMode=!focusMode">{{ focusMode ? "退出专注标注" : "专注标注" }}</el-button>
+      <el-button size="small" @click="focusMode=true">专注标注</el-button>
       <el-popover placement="bottom-end" trigger="click" width="245">
         <template #reference><el-button size="small" @click="demoToolsOpen=true">高级工具</el-button></template>
         <div class="tool-hint">仅用于本地演示测试，不访问 IDP。将新增合成账票记录。</div>
@@ -756,12 +757,13 @@ onUnmounted(() => {
   </section>
 
   <div class="annotation-navigator">
-    <div><strong>连续标注</strong><span>当前范围 {{ total }} 份 · 已修改字段 {{ changedFieldCount }}</span></div>
+    <div><strong>{{ focusMode ? '专注标注' : '连续标注' }}</strong><span>当前范围 {{ total }} 份 · 已修改字段 {{ changedFieldCount }}</span></div>
     <div class="annotation-navigator-actions">
       <el-button size="small" :disabled="!hasPrevious || loading || saving" @click="navigateBill(-1)">上一份</el-button>
       <el-button size="small" :disabled="!hasNext || loading || saving" @click="navigateBill(1)">下一份</el-button>
       <el-button size="small" text @click="showBillStrip=!showBillStrip">{{ showBillStrip ? '隐藏账票条' : '显示账票条' }}</el-button>
-      <span>Alt + ← / →</span>
+      <span v-if="!focusMode">Alt + ← / →</span>
+      <el-button v-if="focusMode" size="small" @click="focusMode=false">退出专注标注</el-button>
     </div>
   </div>
   <div ref="layoutRef" class="annotation-layout" :class="{ 'focus-mode':focusMode,'list-collapsed':!showBillStrip }"
@@ -1052,6 +1054,7 @@ onUnmounted(() => {
       <el-button type="primary" :disabled="!canEdit" :loading="saving" @click="saveAndChangeFolder">保存后切换</el-button>
     </template>
   </el-dialog>
+  </div>
 </template>
 
 <style scoped>
@@ -1262,4 +1265,27 @@ onUnmounted(() => {
 .folder-select-area {padding:8px 10px;border-bottom:1px solid var(--el-border-color-light);display:grid;gap:5px}
 .folder-select-area label {font-size:11px;font-weight:600;color:var(--el-text-color-regular)}
 .folder-select-area small {font-size:10px;color:var(--el-text-color-secondary)}
+/* Focus annotation occupies the application viewport, not just the editor card. */
+:global(.app-layout:has(.annotation-page.is-focused) .app-sidebar),
+:global(.app-layout:has(.annotation-page.is-focused) .app-topbar),
+:global(.app-layout:has(.annotation-page.is-focused) .app-footer),
+:global(.app-layout:has(.annotation-page.is-focused) .mobile-backdrop){display:none!important}
+:global(.app-layout:has(.annotation-page.is-focused) .app-content){padding:0!important}
+:global(body:has(.annotation-page.is-focused)){overflow:hidden}
+.annotation-page.is-focused{height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:6px;box-sizing:border-box;background:#f1f5f9}
+.is-focused .annotation-navigator{flex:0 0 auto;margin:0 0 6px;padding:4px 8px;min-height:36px}
+.is-focused .annotation-layout.focus-mode{flex:1 1 0;height:auto;min-height:0;max-height:none;width:100%}
+.is-focused .annotation-layout.focus-mode .annotation-workspace{padding:6px}
+.is-focused .detail-heading{margin-bottom:6px;align-items:center;min-width:0}
+.is-focused .detail-heading>div:first-child{min-width:0}
+.is-focused .detail-title{flex-wrap:nowrap;min-width:0}
+.is-focused .detail-title h2{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.is-focused .detail-title .el-tag,.is-focused .detail-status{flex-shrink:0}
+.is-focused .detail-heading p{display:none}
+.is-focused .annotation-actions{margin-top:0}
+@media(max-width:720px){
+  .annotation-page.is-focused{overflow-y:auto}
+  .is-focused .annotation-layout.focus-mode{flex:0 0 auto;min-height:0}
+  .is-focused .annotation-navigator{position:sticky;top:0;z-index:5}
+}
 </style>

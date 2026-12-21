@@ -5,12 +5,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_session
 from app.core.logging_config import emit_event
-from app.modules.annotation import service
+from app.modules.annotation import service, exports
 
 router = APIRouter(prefix="/api/v1", tags=["Bills / Annotation"])
 
@@ -20,6 +21,52 @@ class AnnotationSave(BaseModel):
     expected_version: int = Field(ge=0)
     values: dict[str, Any]
     table_edits: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class AnnotationExportScope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    bill_id: UUID | None = None
+    dataset_id: UUID | None = None
+    folder_path: str = Field(default="", max_length=1000)
+
+    def scope(self) -> dict:
+        return {"bill_id": str(self.bill_id) if self.bill_id else None,
+                "dataset_id": str(self.dataset_id) if self.dataset_id else None,
+                "folder_path": self.folder_path}
+
+
+class AnnotationExportRequest(AnnotationExportScope):
+    json_format: bool = True
+    excel: bool = True
+    images: bool = True
+    original: bool = True
+
+
+@router.post("/annotation/exports/preview")
+def annotation_export_preview(body: AnnotationExportScope, db: Session = Depends(get_session)):
+    try:
+        return {"data": exports.preview(db, **body.scope())}
+    except service.AnnotationServiceError as exc:
+        _raise_service_error(exc)
+
+
+@router.post("/annotation/exports")
+def annotation_export(body: AnnotationExportRequest, db: Session = Depends(get_session)):
+    try:
+        path, filename, exported, skipped, issues = exports.create_export(
+            db, **body.scope(), json_format=body.json_format, excel=body.excel,
+            images=body.images, original=body.original,
+        )
+        emit_event("annotation", "annotation_exported", stage="export",
+                   status="PARTIAL" if issues else "SUCCEEDED", exported_count=exported, skipped_count=skipped)
+        return FileResponse(path, filename=filename, media_type="application/zip",
+                            headers={"X-Exported-Count": str(exported), "X-Skipped-Count": str(skipped),
+                                     "X-Export-Has-Issues": "1" if issues else "0", "Cache-Control": "no-store"},
+                            background=BackgroundTask(path.unlink, missing_ok=True))
+    except service.AnnotationServiceError as exc:
+        _raise_service_error(exc)
+    except OSError as exc:
+        raise HTTPException(503, "导出失败，请检查本地存储空间和文件权限") from exc
 
 
 def _raise_service_error(exc: service.AnnotationServiceError) -> None:

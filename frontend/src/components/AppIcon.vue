@@ -21,7 +21,8 @@ const paths:Record<string,string> = {
  file:'M6 3h9l4 4v14H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M14 3v5h5',
  check:'M4 12l5 5L20 6',
  search:'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M17 17l5 5',
- folder:'M3 7V5h7l2 3h9v12H3z'
+ folder:'M3 7V5h7l2 3h9v12H3z',
+ download:'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5'
 }
 const d=computed(()=>paths[props.name] ?? paths.file)
 </script>

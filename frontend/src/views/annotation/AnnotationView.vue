@@ -4,6 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import PdfPreview from './PdfPreview.vue'
 import PanZoomViewport from './PanZoomViewport.vue'
+import AnnotationExportDialog from './AnnotationExportDialog.vue'
+import AppIcon from '../../components/AppIcon.vue'
 import ListPagination from '../../components/ListPagination.vue'
 import { apiGet, apiPost, apiPut } from '../../api/client'
 import { hasModelDisagreement } from '../../utils/modelConsistency'
@@ -55,6 +57,17 @@ const selectedFolderKey = ref('')
 const pendingFolderKey = ref('')
 const folderDialog = ref(false)
 const folderDatasets = ref<DatasetFolders[]>([])
+const exportDialog = ref<InstanceType<typeof AnnotationExportDialog> | null>(null)
+function exportFolder() {
+  const folder = activeFolder()
+  if (!folder) return
+  const label = folder.folder.split('/').pop() || folderDatasets.value.find(d => d.dataset_id === folder.datasetId && d.recognition_date === folder.date)?.dataset_name || '当前文件夹'
+  void exportDialog.value?.open({ dataset_id: folder.datasetId, folder_path: folder.folder }, label, dirty.value)
+}
+function exportBill() {
+  if (!detail.value) return
+  void exportDialog.value?.open({ bill_id: detail.value.id }, detail.value.stem, dirty.value)
+}
 const answerSetDialog=ref(false)
 const snapshotFolderKey=ref('')
 const snapshotName=ref('')
@@ -775,10 +788,15 @@ onUnmounted(() => {
       </div>
       <div class="folder-select-area">
         <label for="annotation-folder-select">源文件夹</label>
-        <el-tree-select id="annotation-folder-select" :model-value="selectedFolderKey" :data="folderOptions"
-          filterable clearable check-strictly :render-after-expand="false"
-          placeholder="全部文件夹" size="small" style="width:100%"
-          @update:model-value="selectFolder"/>
+        <div class="folder-export-row">
+          <el-tree-select id="annotation-folder-select" :model-value="selectedFolderKey" :data="folderOptions"
+            filterable clearable check-strictly :render-after-expand="false"
+            placeholder="全部文件夹" size="small" style="width:100%"
+            @update:model-value="selectFolder"/>
+          <el-button size="small" :disabled="!selectedFolderKey || saving" aria-label="导出当前文件夹" title="导出当前文件夹" @click="exportFolder">
+            <AppIcon name="download" :size="16"/>
+          </el-button>
+        </div>
         <small>选择父目录包含所有子目录；仅使用已入库路径。</small>
       </div>
       <div v-loading="loading" class="bill-list">
@@ -825,6 +843,7 @@ onUnmounted(() => {
             <el-tag v-else-if="detail.annotation_state === 'NOT_REQUIRED'" type="info">无需标注</el-tag>
             <el-tag v-else type="warning">未标注</el-tag>
             <el-tag v-if="detail.is_mock" effect="plain">合成数据</el-tag>
+            <el-button size="small" :disabled="saving" aria-label="导出当前账票" @click="exportBill"><AppIcon name="download" :size="15"/>导出</el-button>
           </div>
         </div>
 
@@ -1023,6 +1042,8 @@ onUnmounted(() => {
     </section>
   </div>
 
+  <AnnotationExportDialog ref="exportDialog"/>
+
   <el-dialog v-model="switchDialog" title="当前账票有未保存修改" width="430px" :close-on-click-modal="false" :show-close="false">
     <p>切换账票前，需要处理当前未保存的内容。</p>
     <template #footer>
@@ -1058,6 +1079,10 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.folder-export-row{display:flex;gap:5px;align-items:center}
+.folder-export-row>:first-child{flex:1;min-width:0}
+.folder-export-row>.el-button{padding:0 7px;flex-shrink:0}
+.detail-status .el-button :deep(svg){margin-right:4px}
 .heading-actions{display:flex;align-items:center;gap:10px}.mb-16{margin-bottom:16px}.mb-12{margin-bottom:12px}
 .annotation-notice{display:flex;gap:14px;align-items:center;background:#eff5ff;border:1px solid #dce8fa;border-radius:9px;padding:13px 17px;color:#526f96;font-size:12px;margin-bottom:17px}
 .annotation-notice strong{color:#2e67b8;white-space:nowrap}

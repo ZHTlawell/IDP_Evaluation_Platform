@@ -136,8 +136,8 @@ def _sheet_name(workbook: Workbook, name: str) -> str:
 def _workbook(answer: dict, source: dict) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
-    sheet.title = "普通字段"
-    _append(sheet, ["字段名称", "标准答案"])
+    sheet.title = "テキスト項目"
+    _append(sheet, ["項目名", "正解データ"])
     fields, _ = service._field_index(answer)
     for field in fields:
         _append(sheet, [field["name"], field["value"]])
@@ -304,9 +304,9 @@ def create_export(db: Session, *, json_format: bool, excel: bool, images: bool,
                         issues = True
                         continue
                     if json_format:
-                        z.writestr(_available_name(folder / "字段" / (stem + ".json"), used), payload)
+                        z.writestr(_available_name(folder / "OCR抽出データ" / (stem + ".json"), used), payload)
                     if xlsx is not None:
-                        z.writestr(_available_name(folder / "字段" / (stem + ".xlsx"), used), xlsx)
+                        z.writestr(_available_name(folder / "OCR抽出データ" / (stem + ".xlsx"), used), xlsx)
                     exported += 1
                     exported_source = True
                     notes = []
@@ -319,7 +319,7 @@ def create_export(db: Session, *, json_format: bool, excel: bool, images: bool,
                         for artifact in artifacts:
                             try:
                                 asset = service._workspace_file(artifact.relative_path)
-                                entry = _available_name(folder / "导出图" / _component(asset.name), used)
+                                entry = _available_name(folder / "AI前処理後のファイル" / _component(asset.name), used)
                             except (ValueError, OSError):
                                 notes.append("部分导出图不可用或校验失败")
                                 continue
@@ -334,7 +334,7 @@ def create_export(db: Session, *, json_format: bool, excel: bool, images: bool,
                         if item.source_hash != source.sha256:
                             raise Error("原图与识别记录不一致", 409)
                         asset, customer = _original_path(ds, source)
-                        entry = _available_name(folder / "原图" / _relative(source.relative_path).name, used)
+                        entry = _available_name(folder / "元ファイル" / _relative(source.relative_path).name, used)
                     except (ValueError, OSError):
                         asset = None
                     try:

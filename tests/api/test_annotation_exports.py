@@ -49,16 +49,17 @@ def test_folder_export_formats_structure_and_skip(annotation_env, monkeypatch):
     assert response.headers["content-type"] == "application/zip"
     with zipfile.ZipFile(io.BytesIO(response.content)) as z:
         base = "demo/folder/claim/"
-        assert z.read(base + "字段/claim_D1.json") == answer_path.read_bytes()
-        assert z.read(base + "导出图/claim_D1.png") == image
-        assert z.read(base + "原图/claim.pdf") == original
+        assert z.read(base + "OCR抽出データ/claim_D1.json") == answer_path.read_bytes()
+        assert z.read(base + "AI前処理後のファイル/claim_D1.png") == image
+        assert z.read(base + "元ファイル/claim.pdf") == original
         assert not any("claim_D2" in n for n in z.namelist())
         assert "导出明细.xlsx" in z.namelist()
-        wb = load_workbook(io.BytesIO(z.read(base + "字段/claim_D1.xlsx")))
-        assert wb.sheetnames == ["普通字段", "明細"]
-        assert wb["普通字段"]["B2"].value == "=1+1"
-        assert wb["普通字段"]["B2"].data_type == "s"
-        assert wb["普通字段"]["B3"].value == "00012345678901234567890"
+        wb = load_workbook(io.BytesIO(z.read(base + "OCR抽出データ/claim_D1.xlsx")))
+        assert wb.sheetnames == ["テキスト項目", "明細"]
+        assert tuple(c.value for c in wb["テキスト項目"][1]) == ("項目名", "正解データ")
+        assert wb["テキスト項目"]["B2"].value == "=1+1"
+        assert wb["テキスト項目"]["B2"].data_type == "s"
+        assert wb["テキスト項目"]["B3"].value == "00012345678901234567890"
         assert list(wb["明細"].values) == [("診療日", "金額"), ("2026-11-01", "100"), ("2026-11-02", "200")]
 
 
@@ -68,7 +69,7 @@ def test_single_options_and_latest_no_historical_fallback(annotation_env, monkey
     response = client.post("/api/v1/annotation/exports", json={**scope, "excel": False, "images": False, "original": False})
     assert response.status_code == 200
     with zipfile.ZipFile(io.BytesIO(response.content)) as z:
-        assert z.namelist() == ["demo/folder/claim/字段/claim_D1.json"]
+        assert z.namelist() == ["demo/folder/claim/OCR抽出データ/claim_D1.json"]
     assert client.post("/api/v1/annotation/exports", json={**scope, "json_format": False, "excel": False}).status_code == 422
     with Session(ids["engine"]) as db:
         old = db.get(RecognitionItem, ids["item"])
@@ -89,7 +90,7 @@ def test_missing_attachment_partial_and_corrupt_answer_blocked(annotation_env, m
     assert response.status_code == 200
     with zipfile.ZipFile(io.BytesIO(response.content)) as z:
         assert any(n.endswith(".json") for n in z.namelist())
-        assert not any("/原图/" in n for n in z.namelist())
+        assert not any("/元ファイル/" in n for n in z.namelist())
         assert "导出明细.xlsx" in z.namelist()
     answer.write_bytes(b"{}")
     assert client.post("/api/v1/annotation/exports", json={"bill_id": ids["bill"]}).status_code == 409
@@ -110,7 +111,7 @@ def test_excel_only_saved_rows_and_zero_row_header(annotation_env, monkeypatch):
     result = client.post("/api/v1/annotation/exports", json=scope)
     assert result.status_code == 200
     with zipfile.ZipFile(io.BytesIO(result.content)) as z:
-        assert z.namelist() == ["demo/folder/claim/字段/claim_D1.xlsx"]
+        assert z.namelist() == ["demo/folder/claim/OCR抽出データ/claim_D1.xlsx"]
         wb = load_workbook(io.BytesIO(z.read(z.namelist()[0])))
         assert list(wb["明細"].values) == [("診療日", "金額"), ("2026-11-01", "150"), ("2026-11-03", "300")]
     response = client.put(url, json={"expected_version": 2, "values": {}, "table_edits": [{"table_key": key, "rows": []}]})
@@ -142,7 +143,7 @@ def test_original_customer_guard_denial_does_not_access_source(annotation_env, m
     assert result.headers["X-Export-Has-Issues"] == "1"
     with zipfile.ZipFile(io.BytesIO(result.content)) as z:
         assert "导出明细.xlsx" in z.namelist()
-        assert not any("/原图/" in n for n in z.namelist())
+        assert not any("/元ファイル/" in n for n in z.namelist())
 
 
 def test_folder_exports_all_latest_bills_over_page_size_and_preserves_subfolders(annotation_env, monkeypatch):
@@ -182,5 +183,5 @@ def test_folder_exports_all_latest_bills_over_page_size_and_preserves_subfolders
         names = z.namelist()
         json_names = [n for n in names if n.endswith(".json")]
         assert len(json_names) == len(set(n.casefold() for n in json_names)) == 13
-        assert any("demo/folder/sub/11/claim/字段/" in n for n in json_names)
+        assert any("demo/folder/sub/11/claim/OCR抽出データ/" in n for n in json_names)
         assert len([n for n in json_names if n.startswith("demo/folder/claim")]) == 2

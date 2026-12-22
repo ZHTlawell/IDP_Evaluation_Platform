@@ -170,3 +170,135 @@ test('Phase 14: table candidate disagreement persists after saving the answer', 
   expect(JSON.stringify(writes[0].table_edits)).not.toContain('needReview')
   expect(errors).toEqual([])
 })
+
+test('Phase 17: IVS font actually renders distinct glyphs and selected characters can be replaced losslessly', async ({ page }) => {
+  await page.setViewportSize({width:1600,height:950})
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
+  const writes = await mockAnnotation(page)
+  await page.goto('/annotation')
+  const field = page.locator('.field-row textarea').first()
+  const one = '\u9AD9\u8FBB\u{E0100} \u5178\u5B50'
+  const two = '\u9AD9\u8FBB\u{E0101} \u5178\u5B50'
+  await expect(field).toBeVisible()
+  await field.fill(one)
+  const glyphs = await page.evaluate(async () => {
+    const font = '48px "IDP Japanese IVS"'
+    const loaded = await document.fonts.load(font, '\u8FBB\u{E0100}\u8FBB\u{E0101}')
+    await document.fonts.ready
+    const canvas = document.createElement('canvas')
+    canvas.width=100; canvas.height=100
+    const ctx = canvas.getContext('2d')!
+    function draw(text: string) {
+      ctx.clearRect(0,0,100,100)
+      ctx.font=font
+      ctx.fillText(text,12,65)
+      return canvas.toDataURL()
+    }
+    return { loaded: loaded.some(f=>f.status==='loaded'), distinct: draw('\u8FBB\u{E0100}') !== draw('\u8FBB\u{E0101}') }
+  })
+  expect(glyphs).toEqual({loaded:true,distinct:true})
+  expect(await field.evaluate(e=>getComputedStyle(e).fontFamily)).toContain('IDP Japanese IVS')
+  await field.evaluate((e: HTMLTextAreaElement)=>{ e.focus(); e.setSelectionRange(1,4) })
+  await field.press('Alt+v')
+  const dialog = page.getByRole('dialog', {name:'选择异体字'})
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button',{name:/U\+8FBB U\+E0101/}).click()
+  await expect(field).toHaveValue(two)
+  await page.getByRole('button',{name:'确认并保存'}).click()
+  await expect.poll(()=>writes.length).toBe(1)
+  expect(writes[0].values['name:差异待复核']).toBe(two)
+  await expect(field).toHaveValue(two)
+  await page.getByRole('button',{name:/表格字段/}).click()
+  const cell=page.locator('.table-editor .el-table__body-wrapper tbody tr').first().locator('input').first()
+  await cell.fill(one)
+  await cell.evaluate((e: HTMLInputElement)=>{e.focus();e.setSelectionRange(1,2)})
+  await cell.dispatchEvent('contextmenu',{bubbles:true,cancelable:true})
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button',{name:/U\+8FBB U\+E0101/}).click()
+  await expect(cell).toHaveValue(two)
+  expect(errors).toEqual([])
+})
+
+
+test('Phase 17.6: caret in IVS sequence, selected base-only, and high/ladder-high bidirectional choice', async ({ page }) => {
+  const writes = await mockAnnotation(page)
+  await page.goto('/annotation')
+  const field = page.locator('.field-row textarea').first()
+  const name = '髙辻\u{E0101} 典子'
+  const dialog = page.getByRole('dialog', {name:'选择异体字'})
+  await field.fill(name)
+  // A selected base codepoint must include its invisible variation selector on replacement.
+  await field.evaluate((e: HTMLTextAreaElement) => { e.focus(); e.setSelectionRange(1, 2) })
+  await field.press('Alt+v')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('button',{name:/U\+8FBB U\+E0100/})).toHaveCount(1)
+  await dialog.getByRole('button',{name:/U\+8FBB U\+E0100/}).click()
+  await expect(field).toHaveValue('髙辻\u{E0100} 典子')
+  // Caret inside the invisible VS codepoint also resolves to the full cluster.
+  await field.evaluate((e: HTMLTextAreaElement) => { e.focus(); e.setSelectionRange(3, 3) })
+  await field.press('Alt+v')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button',{name:/U\+8FBB U\+E0101/}).click()
+  await expect(field).toHaveValue(name)
+  // High and ladder-high must appear together and preserve exact code points.
+  await field.fill('高辻 典子')
+  await field.evaluate((e: HTMLTextAreaElement) => { e.focus(); e.setSelectionRange(0, 1) })
+  await field.press('Alt+v')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('button',{name:/U\+9AD8$/})).toHaveCount(1)
+  await expect(dialog.getByRole('button',{name:/U\+9AD9$/})).toHaveCount(1)
+  await dialog.getByRole('button',{name:/U\+9AD9$/}).click()
+  await expect(field).toHaveValue('髙辻 典子')
+  await field.evaluate((e: HTMLTextAreaElement) => { e.focus(); e.setSelectionRange(0, 1) })
+  await field.press('Alt+v')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button',{name:/U\+9AD8$/}).click()
+  await expect(field).toHaveValue('高辻 典子')
+  // Automatic hint after selecting a supported character; no permanent toolbar.
+  await field.evaluate((e: HTMLTextAreaElement) => { e.focus(); e.setSelectionRange(1, 2) })
+  await field.dispatchEvent('mouseup',{bubbles:true})
+  const shortcut = page.locator('.japanese-variant-shortcut')
+  await expect(shortcut).toBeVisible()
+  await shortcut.getByRole('button',{name:'选择异体字'}).click()
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button',{name:/U\+8FBB U\+E0101/}).click()
+  await expect(field).toHaveValue('高辻\u{E0101} 典子')
+  await page.getByRole('button',{name:'确认并保存'}).click()
+  await expect.poll(()=>writes.length).toBe(1)
+  expect(writes[0].values['name:差异待复核']).toBe('高辻\u{E0101} 典子')
+})
+
+
+test('Phase 17.7: selected tsuji IVS must change the real annotation textarea glyph, not only codepoints', async ({page}) => {
+  const writes=await mockAnnotation(page)
+  await page.goto('/annotation')
+  const field=page.locator('.field-row textarea').first()
+  await expect(field).toBeVisible()
+  await page.evaluate(async()=>{await document.fonts.load('50px "IDP Japanese IVS"','\u8FBB\u{E0100}\u8FBB\u{E0101}')})
+  const one='\u8FBB\u{E0100}', two='\u8FBB\u{E0101}'
+  await field.fill(one)
+  const before=await field.screenshot()
+  await field.evaluate((e:HTMLTextAreaElement)=>{e.focus();e.setSelectionRange(0,1)})
+  await field.press('Alt+v')
+  const dialog=page.getByRole('dialog',{name:'选择异体字'})
+  await expect(dialog).toBeVisible()
+  const candidate=dialog.getByRole('button',{name:/U\+8FBB U\+E0101/})
+  await expect(candidate).toBeVisible()
+  await candidate.click()
+  await expect(field).toHaveValue(two)
+  await field.evaluate((e:HTMLTextAreaElement)=>{e.blur();e.setSelectionRange(0,0)})
+  const after=await field.screenshot()
+  expect(after.equals(before)).toBe(false)
+  const measure=await field.evaluate(e=>{
+    const s=getComputedStyle(e)
+    return {font:s.fontFamily,weight:s.fontWeight,size:s.fontSize,lang:e.lang,htmlLang:document.documentElement.lang,
+      actual:[...(e as HTMLTextAreaElement).value].map(ch=>'U+'+ch.codePointAt(0)!.toString(16))}
+  })
+  expect(measure.actual).toEqual(['U+8fbb','U+e0101'])
+  expect(measure.font).toContain('IDP Japanese IVS')
+  console.log('PHASE177_REAL_TEXTAREA',JSON.stringify(measure))
+  await page.getByRole('button',{name:'确认并保存'}).click()
+  await expect.poll(()=>writes.length).toBe(1)
+  expect(writes[0].values['name:差异待复核']).toBe(two)
+})

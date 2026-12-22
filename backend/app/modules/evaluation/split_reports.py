@@ -9,9 +9,19 @@ from collections import defaultdict
 from html import escape
 from typing import Any
 import json
+import re
 
 from .engine import _counts, _metrics
 
+
+def contains_ivs(text: str) -> bool:
+    return bool(re.search(r"[\U000E0100-\U000E01EF]", text))
+
+
+REPORT_IVS_CSS = """
+@font-face{font-family:'IDP Japanese IVS';src:url('/fonts/NotoSansCJKjp-Regular.otf') format('opentype'),url('../fonts/NotoSansCJKjp-Regular.otf') format('opentype');font-style:normal;font-weight:400;font-display:swap}
+td{font-family:'IDP Japanese IVS','Meiryo UI','Yu Gothic',sans-serif}
+"""
 
 CSS = """
 :root{color-scheme:light}*{box-sizing:border-box}
@@ -89,9 +99,12 @@ def page(snapshot: dict[str, Any], title: str, view: str, body: str, *, offline:
         return f"?view={key}"
     nav = "".join(f'<a class="{"current" if key == view else ""}" '
                   f'href="{escape(href(key), quote=True)}">{escape(name)}</a>' for key, name in links)
+    font_css = REPORT_IVS_CSS if contains_ivs(body) else ""
+    if offline:
+        font_css = font_css.replace("url('/fonts/NotoSansCJKjp-Regular.otf') format('opentype'),", "")
     return (f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>{escape(title)} - IDP</title><style>{CSS}</style></head>'
+            f'<title>{escape(title)} - IDP</title><style>{CSS}{font_css}</style></head>'
             f'<body><main><h1>{escape(title)}</h1>'
             f'<p class="muted">识别日期：{date}　评测编号：{run_id}　'
             f'规则版本：{esc(snapshot.get("rule_version"))}　数据来源：历史评测快照</p>'

@@ -14,7 +14,7 @@ import tempfile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.settings import WORKSPACE as DEFAULT_WORKSPACE
+from app.core.settings import ROOT, WORKSPACE as DEFAULT_WORKSPACE
 from app.models.phase2 import (
     Bill, BillAnnotation, BillArtifactFile, BillTableRowRelation,
     EvaluationRun, EvaluationConfig, RecognitionException, RecognitionItem, SourceFile,
@@ -108,6 +108,20 @@ def _atomic_write(path: Path, payload: bytes) -> None:
         except OSError:
             pass
         raise
+
+
+def _ensure_report_ivs_font() -> None:
+    source = ROOT / "frontend" / "public" / "fonts"
+    destination = WORKSPACE / "reports" / "fonts"
+    for path in (destination.parent, destination):
+        if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+            raise EvaluationServiceError("Report font path is unsafe", 403)
+    for name in ("NotoSansCJKjp-Regular.otf", "OFL.txt"):
+        target = destination / name
+        if target.is_symlink() or getattr(target, "is_junction", lambda: False)():
+            raise EvaluationServiceError("Report font path is unsafe", 403)
+        if not target.exists():
+            _atomic_write(target, (source / name).read_bytes())
 
 
 def _bill_rows(db: Session, recognition_date: str, bill_ids: list[str] | None):
@@ -674,6 +688,7 @@ def _render_html(run_id: str, recognition_date: str, summary: dict[str, Any],
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>IDP 精度评测报告</title>
 <style>
+{split_reports.REPORT_IVS_CSS if split_reports.contains_ivs(json.dumps(bill_results, ensure_ascii=False)) else ''}
 body{{font-family:'Meiryo UI','Yu Gothic',sans-serif;margin:20px;color:#222;line-height:1.5}}
 h1{{font-size:22px}}h2{{font-size:18px;border-bottom:3px solid #1f4e9c;padding-bottom:5px;margin-top:28px}}
 h3{{font-size:15px;margin-top:22px}}table{{border-collapse:collapse;font-size:12px;width:100%;margin:10px 0 22px}}
@@ -1093,6 +1108,9 @@ def create_evaluation(db: Session, *, recognition_date: str,
     report_relative = f"reports/{recognition_date}/evaluation_{run_id}.html"
     report_path = WORKSPACE / report_relative
     html = _render_html(run_id, recognition_date, summary, bill_results, exclusions, scope)
+    # Allocate the shared offline font only when the report contains an explicit IVS.
+    if split_reports.contains_ivs(json.dumps(result_snapshot, ensure_ascii=False)):
+        _ensure_report_ivs_font()
     _atomic_write(report_path, html.encode("utf-8"))
     # Keep the legacy report as an immutable snapshot; additionally save the
     # three B-module-style HTML documents, each from this same evaluation.

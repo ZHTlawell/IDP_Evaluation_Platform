@@ -9,6 +9,13 @@ import AppIcon from '../../components/AppIcon.vue'
 import ListPagination from '../../components/ListPagination.vue'
 import { apiGet, apiPost, apiPut } from '../../api/client'
 import { hasModelDisagreement } from '../../utils/modelConsistency'
+import { useJapaneseVariants } from '../../utils/japaneseVariants'
+const { visible: variantVisible, options: variantOptions, current: variantCurrent,
+  picker: variantPicker, activeText: variantActiveText,
+  displayedOptions: displayedVariantOptions, duplicates: duplicateVariants,
+  showDuplicateCodes, toggleDuplicateCodes,
+  open: openVariant, select: selectVariant, openCaptured: openCapturedVariant,
+  choose: chooseVariant, clear: clearVariant } = useJapaneseVariants()
 
 type Bill = {
   id: string; stem: string; bill_type: string | null
@@ -920,6 +927,7 @@ onUnmounted(() => {
                   <el-radio-button value="empty">空值</el-radio-button>
                 </el-radio-group>
                 <el-checkbox v-model="showFieldCompare" size="small">显示原值对照</el-checkbox>
+                <small class="muted" title="选中文字后可右键、按 Alt+V 或使用快捷按钮">异体字：选字后可选择</small>
               </div>
               <div class="field-list">
                 <div v-for="field in visibleFields" :key="field.key" class="field-row" :class="{'field-modified':valueChanged(field)}">
@@ -930,19 +938,25 @@ onUnmounted(() => {
                   </label>
                   <div>
                     <template v-if="field.candidates.length > 1">
-                      <el-input v-model="fieldValues[field.key]" type="textarea" :autosize="{ minRows: 1, maxRows: 4 }"
+                      <el-input @contextmenu="openVariant($event,fieldValues[field.key],v=>fieldValues[field.key]=v)"
+                        @keydown.alt.v="openVariant($event,fieldValues[field.key],v=>fieldValues[field.key]=v)"
+                        @mouseup="selectVariant($event,fieldValues[field.key],v=>fieldValues[field.key]=v)"
+                        @keyup="selectVariant($event,fieldValues[field.key],v=>fieldValues[field.key]=v)" v-model="fieldValues[field.key]" lang="ja" type="textarea" :autosize="{ minRows: 1, maxRows: 4 }"
                         :readonly="!canEdit" resize="vertical" @focus="activeCandidateKey=field.key" @click="activeCandidateKey=field.key"/>
                       <div v-if="activeCandidateKey === field.key" class="model-candidate-list">
                         <button v-for="(option, index) in field.candidates" :key="index" type="button"
                           class="model-candidate" :disabled="!canEdit" @click="chooseFieldCandidate(field, option)">
-                          <span class="candidate-value" :class="{'candidate-empty':option.value===null||option.value===undefined||option.value===''}">{{ displayValue(option.value) || '____' }}</span>
+                          <span lang="ja" class="candidate-value" :class="{'candidate-empty':option.value===null||option.value===undefined||option.value===''}">{{ displayValue(option.value) || '____' }}</span>
                           <span class="candidate-model">({{ option.model }})</span>
                         </button>
                       </div>
                     </template>
-                    <el-input v-else v-model="fieldValues[field.key]" type="textarea" :autosize="{ minRows: 1, maxRows: 4 }"
+                    <el-input v-else @contextmenu="openVariant($event,fieldValues[field.key],v=>fieldValues[field.key]=v)"
+                        @keydown.alt.v="openVariant($event,fieldValues[field.key],v=>fieldValues[field.key]=v)"
+                        @mouseup="selectVariant($event,fieldValues[field.key],v=>fieldValues[field.key]=v)"
+                        @keyup="selectVariant($event,fieldValues[field.key],v=>fieldValues[field.key]=v)" v-model="fieldValues[field.key]" lang="ja" type="textarea" :autosize="{ minRows: 1, maxRows: 4 }"
                       :readonly="!canEdit" resize="vertical"/>
-                    <p v-if="showFieldCompare" class="field-compare" :title="originalValues[field.key]">载入时原值：{{originalValues[field.key] || '（空）'}}</p>
+                    <p v-if="showFieldCompare" lang="ja" class="field-compare" :title="originalValues[field.key]">载入时原值：{{originalValues[field.key] || '（空）'}}</p>
                   </div>
                 </div>
                 <el-empty v-if="!detail.fields.length" description="JSON 中没有普通字段"/>
@@ -981,19 +995,25 @@ onUnmounted(() => {
                     <template #default="{ row }">
                       <div v-if="showTableCell(row, column)" :class="{'review-table-cell':row.review_columns?.includes(column),'model-disagreement-cell':hasModelDisagreement(row.candidates?.[column])}">
                         <template v-if="modelCandidates(row, column).length > 1">
-                          <el-input v-model="row.cells[column]" size="small" :readonly="!canEdit || !table.editable"
+                          <el-input @contextmenu="openVariant($event,row.cells[column],v=>row.cells[column]=v)"
+                            @keydown.alt.v="openVariant($event,row.cells[column],v=>row.cells[column]=v)"
+                            @mouseup="selectVariant($event,row.cells[column],v=>row.cells[column]=v)"
+                            @keyup="selectVariant($event,row.cells[column],v=>row.cells[column]=v)" v-model="row.cells[column]" lang="ja" size="small" :readonly="!canEdit || !table.editable"
                             @focus="activeCandidateKey=tableCandidateKey(table,row,column)"
                             @click="activeCandidateKey=tableCandidateKey(table,row,column)"/>
                           <div v-if="activeCandidateKey === tableCandidateKey(table,row,column)" class="model-candidate-list">
                             <button v-for="(option,index) in modelCandidates(row,column)" :key="index" type="button"
                               class="model-candidate" :disabled="!canEdit || !table.editable"
                               @click="chooseTableCandidate(row,column,option)">
-                              <span class="candidate-value" :class="{'candidate-empty':option.value===null||option.value===undefined||option.value===''}">{{ displayValue(option.value) || '____' }}</span>
+                              <span lang="ja" class="candidate-value" :class="{'candidate-empty':option.value===null||option.value===undefined||option.value===''}">{{ displayValue(option.value) || '____' }}</span>
                               <span class="candidate-model">({{option.model}})</span>
                             </button>
                           </div>
                         </template>
-                        <el-input v-else v-model="row.cells[column]" size="small" :readonly="!canEdit || !table.editable"/>
+                        <el-input v-else @contextmenu="openVariant($event,row.cells[column],v=>row.cells[column]=v)"
+                            @keydown.alt.v="openVariant($event,row.cells[column],v=>row.cells[column]=v)"
+                            @mouseup="selectVariant($event,row.cells[column],v=>row.cells[column]=v)"
+                            @keyup="selectVariant($event,row.cells[column],v=>row.cells[column]=v)" v-model="row.cells[column]" lang="ja" size="small" :readonly="!canEdit || !table.editable"/>
                       </div>
                     </template>
                   </el-table-column>
@@ -1076,6 +1096,27 @@ onUnmounted(() => {
     </template>
   </el-dialog>
   </div>
+
+    <div v-if="variantPicker && !variantVisible" class="japanese-variant-shortcut" role="status">
+      <span class="japanese-variant-glyph" lang="ja">{{variantActiveText}}</span>
+      <el-button type="primary" plain size="small" @mousedown.prevent @click="openCapturedVariant">选择异体字</el-button>
+      <el-button link size="small" @click="clearVariant">关闭</el-button>
+    </div>
+    <el-dialog v-model="variantVisible" title="选择异体字" width="520px" append-to-body destroy-on-close @closed="clearVariant">
+      <p class="muted">请选择与原图一致的字形，仅替换选中的汉字及其异体字选择符。</p>
+      <div class="japanese-variant-grid">
+        <button v-for="variant in (showDuplicateCodes ? variantOptions : displayedVariantOptions)" :key="variant.value" type="button"
+          class="japanese-variant-choice" :aria-pressed="variant.value===variantCurrent"
+          @click="chooseVariant(variant.value)">
+          <span class="japanese-variant-glyph" lang="ja">{{variant.value}}</span>
+          <span>{{variant.label}}</span>
+          <span class="japanese-variant-code">{{variant.code}}</span>
+        </button>
+      </div>
+      <el-button v-if="duplicateVariants.length" size="small" link
+        @click="toggleDuplicateCodes">{{showDuplicateCodes ? '收起相同字形的编码' : '显示同字形的其他编码 ('+duplicateVariants.length+')'}}</el-button>
+      <template #footer><el-button @click="variantVisible=false">取消</el-button></template>
+    </el-dialog>
 </template>
 
 <style scoped>

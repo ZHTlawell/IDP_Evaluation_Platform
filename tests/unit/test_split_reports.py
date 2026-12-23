@@ -65,7 +65,7 @@ def test_three_independent_html_views_preserve_snapshot_and_escape_values():
     table = render(snapshot, "tables")
     assert repr(snapshot) == before
     assert "按账票与单项字段统计" in overview
-    assert "表格字段元素级统计" in overview
+    assert "表格字段列统计" in overview
     assert "系统标记介入与漏检" in overview
     assert "单值字段异常明细" in fields
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in fields
@@ -78,7 +78,41 @@ def test_three_independent_html_views_preserve_snapshot_and_escape_values():
     assert "example" in table
     offline = render(snapshot, "overview", offline=True)
     assert 'href="evaluation_test-run_tables.html"' in offline
-    assert 'href="evaluation_test-run.html"' in offline
+    assert 'href="evaluation_test-run.html"' not in offline
+    assert "原版综合报告" not in offline
+    assert "账票纳入与排除" not in offline
+    assert '<details class="metric-guide">' in offline
+    assert "漏检率 = FN/(TP+FN)" in offline
+
+
+def test_overview_groups_bill_types_and_exposes_offline_search_controls():
+    snapshot = _snapshot()
+    snapshot["bills"].append({
+        "bill_id": "bill-2", "bill_type": "HE02-001", "stem": "second",
+        "evaluation": {"ordinary_fields": [
+            {"name": "給付金", "field_key": "name:給付金", "result": "C"},
+        ], "tables": []},
+    })
+    html = render(snapshot, "overview", offline=True)
+    # Synthetic offline fixture for Playwright; never writes to project source files or customer data.
+    from pathlib import Path
+    fixture = Path(__file__).resolve().parents[2].joinpath("workspace/recovery/overview-report-fixture.html")
+    fixture.parent.mkdir(parents=True, exist_ok=True)
+    fixture.write_text(html, encoding="utf-8")
+    assert 'id="overview-type"' in html
+    assert 'id="overview-search"' in html
+    assert 'id="overview-reset"' in html
+    assert 'id="overview-visible"' in html
+    assert 'data-bill-type="HG02-001"' in html
+    assert 'data-bill-type="HE02-001"' in html
+    assert 'data-search="' in html
+    assert 'id="overview-no-results"' in html
+    assert "患者氏名" in html and "給付金" in html
+    assert "系统标记介入与漏检" in html
+    assert "needReview 覆盖率" in html
+    assert "evaluation_test-run_tables.html" in html
+    assert "fetch(" not in html
+    assert "querySelectorAll" in html
 
 
 def test_historical_table_without_original_cell_details_shows_unavailable():

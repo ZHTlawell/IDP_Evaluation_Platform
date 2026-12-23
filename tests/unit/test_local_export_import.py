@@ -174,7 +174,10 @@ def test_phase8_import_annotation_evaluation_chain(import_env, monkeypatch):
             assert data["summary"]["metrics"]["counts"] == {"C": 1, "W": 1, "M": 0, "E": 0, "Z": 0}
             report = client.get(f"/api/v1/reports/{data['run_id']}/html")
             assert report.status_code == 200
-            assert "Alice" in report.text and "Bob" in report.text
+            assert "精度与介入统计总览" in report.text
+            details = client.get(f"/api/v1/reports/{data['run_id']}/html?view=fields")
+            assert details.status_code == 200
+            assert "Alice" in details.text and "Bob" in details.text
         assert [p.read_bytes() for p in (source, pre_zip, result_zip)] == originals
     finally:
         app.dependency_overrides.clear()

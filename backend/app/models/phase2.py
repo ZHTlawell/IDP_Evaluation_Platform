@@ -164,6 +164,7 @@ class EvaluationRun(Base):
     summary_json: Mapped[str] = mapped_column(Text, nullable=False)
     result_json: Mapped[str] = mapped_column(Text, nullable=False)
     report_relative_path: Mapped[str] = mapped_column(String(1000), nullable=False, unique=True)
+    deleted_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False, default=utcnow)
 
 

@@ -46,6 +46,12 @@ table{border-collapse:collapse;width:100%;font-size:12px;margin:8px 0}
 th,td{border:1px solid #c8d0e0;text-align:left;vertical-align:top;
 padding:7px 10px;overflow-wrap:anywhere}th{background:#eef2fa;white-space:nowrap}
 tr.bad{background:#fde8e8}tr.empty{color:#667085}tr:hover{background:#f3f7ff}
+.overview-tools{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin:14px 0 18px;padding:13px;border:1px solid #e4e7ec;border-radius:8px;background:#f8fafc}
+.overview-tools label{display:flex;flex-direction:column;gap:4px;color:#475467;font-size:12px}
+.overview-tools select,.overview-tools input{min-height:34px;padding:7px 10px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;font:inherit;min-width:190px}
+.overview-tools input{min-width:min(310px,80vw)}.overview-tools button{border:1px solid #cbd5e1;border-radius:5px;background:#fff;padding:8px 12px;cursor:pointer}
+.overview-tools output{margin-left:auto;color:#475467}.overview-type-section{margin:22px 0 26px}.overview-type-section h3{margin:0 0 8px;padding:8px 10px;background:#eef2fa;border-left:3px solid #1f4e9c}
+.overview-type-section .wrap{margin-bottom:12px}[hidden]{display:none!important}
 .comparison{min-width:850px;width:100%}.comparison th.group{text-align:center;
 background:#e1eafb;color:#1f4e9c}.comparison .actual{background:#f3f7ff}
 .comparison .expected{background:#f6f8fc}
@@ -90,18 +96,18 @@ def page(snapshot: dict[str, Any], title: str, view: str, body: str, *, offline:
     run_id = esc(snapshot.get("run_id"))
     links = [("overview", "精度与介入统计总览"),
              ("fields", "单值字段异常明细"),
-             ("tables", "表格字段对照明细"),
-             ("legacy", "原版综合报告")]
+             ("tables", "表格字段对照明细")]
     def href(key: str) -> str:
         if offline:
             base = f'evaluation_{snapshot.get("run_id", "")}'
-            return f"{base}_{key}.html" if key != "legacy" else f"{base}.html"
+            return f"{base}_{key}.html"
         return f"?view={key}"
     nav = "".join(f'<a class="{"current" if key == view else ""}" '
                   f'href="{escape(href(key), quote=True)}">{escape(name)}</a>' for key, name in links)
     font_css = REPORT_IVS_CSS if contains_ivs(body) else ""
     if offline:
         font_css = font_css.replace("url('/fonts/NotoSansCJKjp-Regular.otf') format('opentype'),", "")
+    script = OVERVIEW_FILTER_SCRIPT if view == "overview" else ""
     return (f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{escape(title)} - IDP</title><style>{CSS}{font_css}</style></head>'
@@ -110,7 +116,46 @@ def page(snapshot: dict[str, Any], title: str, view: str, body: str, *, offline:
             f'规则版本：{esc(snapshot.get("rule_version"))}　数据来源：历史评测快照</p>'
             f'<nav aria-label="独立报告切换">{nav}</nav>{body}'
             f'<p class="muted">本报告由原始评测快照生成，不读取或修改现有标准答案。</p>'
-            f'</main></body></html>')
+            f'</main>{script}</body></html>')
+
+
+OVERVIEW_FILTER_SCRIPT = r"""<script>
+(function(){
+  'use strict';
+  const type = document.getElementById('overview-type');
+  const search = document.getElementById('overview-search');
+  const reset = document.getElementById('overview-reset');
+  const counter = document.getElementById('overview-visible');
+  const empty = document.getElementById('overview-no-results');
+  if (!type || !search || !reset || !counter || !empty) return;
+  const sections = Array.from(document.querySelectorAll('.overview-type-section'));
+  const normalized = value => String(value || '').toLocaleLowerCase();
+  function update(){
+    const target = type.value;
+    const words = normalized(search.value).trim().split(/\s+/).filter(Boolean);
+    let shown = 0, total = 0, visibleSections = 0;
+    for (const section of sections){
+      const selected = !target || section.dataset.billType === target;
+      let visibleRows = 0;
+      for (const row of section.querySelectorAll('tr[data-search]')){
+        total++;
+        const haystack = normalized(row.dataset.search);
+        const match = selected && words.every(word => haystack.includes(word));
+        row.hidden = !match;
+        if(match){ shown++; visibleRows++; }
+      }
+      section.hidden = !selected || (words.length > 0 && visibleRows === 0);
+      if (!section.hidden) visibleSections++;
+    }
+    counter.textContent = '匹配 ' + shown + ' / ' + total + ' 条字段（' + visibleSections + ' 类账票）';
+    empty.hidden = shown !== 0;
+  }
+  type.addEventListener('change',update);
+  search.addEventListener('input',update);
+  reset.addEventListener('click',()=>{type.value='';search.value='';update();search.focus();});
+  update();
+})();
+</script>"""
 
 
 def overview(snapshot: dict[str, Any], *, offline: bool = False) -> str:
@@ -136,22 +181,75 @@ def overview(snapshot: dict[str, Any], *, offline: bool = False) -> str:
     if system.get("coverage") is not None and system["coverage"] < 1:
         body += ('<p class="note">needReview 存在缺失/无效标记：介入率和漏检率仅针对标记有效的样本，'
                  '不能用于推断全部字段。N/A 并不等于不存在漏检。</p>')
+    body += '''<details class="metric-guide"><summary>指标说明 · C/W/M/E/Z、TP/FP/FN/TN、介入率与漏检率</summary>
+      <p><strong>识别准确性：</strong>C 正确；W 有值但内容错误；M 漏识别；E 多识别；Z 双方为空。</p>
+      <p>有效字段精度 = C/(C+W+M+E)；全部字段精度 = (C+Z)/(C+W+M+E+Z)。</p>
+      <p><strong>系统复核判断：</strong>TP 错误且触发复核；FP 正确但误触发；FN 错误却未触发；TN 正确且未触发。</p>
+      <p>介入率 = (TP+FP)/(TP+FP+FN+TN)；漏检率 = FN/(TP+FN)；有效标记覆盖率 = 有效标记数/候选样本数。</p>
+      <p class="muted">仅统计有有效 needReview 标记的可比较单元；缺失、null、非法标记不推断为未触发；分母为 0 显示 N/A。筛选不影响全局指标。</p>
+    </details>'''
     body += '<h2>按账票与单项字段统计</h2>'
-    body += ('<p class="muted">仅统计普通字段，Z 为双方空；'
-             '有效精度=C/(C+W+M+E)，含空精度=(C+Z)/(C+W+M+E+Z)。</p>')
-    groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    body += ('<p class="muted">按账票类型分组查看单值字段及表格列；搜索仅筛选明细展示，'
+             '顶部全局指标保持不变。Z 为双方空；有效精度=C/(C+W+M+E)，'
+             '含空精度=(C+Z)/(C+W+M+E+Z)。</p>')
+    groups: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+    stems: dict[str, set[str]] = defaultdict(set)
     for bill in bills:
+        bill_type = str(bill.get("bill_type") or "未分类")
         for field in bill.get("evaluation", {}).get("ordinary_fields", []):
-            groups[(str(bill.get("bill_type") or ""), str(field.get("name") or field.get("field_key") or ""))].append(field)
-    body += '<div class="wrap"><table><thead><tr><th>账票类型</th><th>字段</th><th>C</th><th>W</th><th>M</th><th>E</th><th>Z</th><th>有效字段精度</th><th>含空精度</th></tr></thead><tbody>'
-    for (bill_type, name), fields in sorted(groups.items()):
-        metric = metrics_from_fields(fields)
-        c = metric["counts"]
-        body += (f'<tr><td>{esc(bill_type)}</td><td>{esc(name)}</td>'
-                 + "".join(f'<td>{c[k]}</td>' for k in ("C","W","M","E","Z"))
-                 + f'<td>{rate(metric["valid_accuracy"])}</td>'
-                 + f'<td>{rate(metric["all_accuracy"])}</td></tr>')
-    body += '</tbody></table></div>' if groups else '<tr><td colspan="9">无普通字段</td></tr></tbody></table></div>'
+            name = str(field.get("name") or field.get("field_key") or "")
+            groups[bill_type][name].append(field)
+            stems[bill_type].add(str(bill.get("stem") or ""))
+    columns_by_type: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for column in summary.get("table_column_metrics", []):
+        columns_by_type[str(column.get("bill_type") or "未分类")].append(column)
+    bill_types = sorted(set(groups) | set(columns_by_type) |
+                        {str(bill.get("bill_type") or "未分类") for bill in bills})
+    body += '<div class="overview-tools" role="search" aria-label="字段统计筛选">'
+    body += '<label for="overview-type">账票类型<select id="overview-type"><option value="">全部类型</option>'
+    body += "".join(f'<option value="{escape(t, quote=True)}">{esc(t)}</option>' for t in bill_types)
+    body += '</select></label><label for="overview-search">搜索账票 / 字段 / 表格 / 列'
+    body += '<input id="overview-search" type="search" placeholder="输入账票类型、字段名称或列名" autocomplete="off"></label>'
+    body += '<button id="overview-reset" type="button">重置</button>'
+    body += '<output id="overview-visible" aria-live="polite"></output></div>'
+    body += '<p id="overview-no-results" class="muted" hidden>没有匹配的账票或字段。</p>'
+    if not bill_types:
+        body += '<p class="muted">无可统计字段</p>'
+    for bill_type in bill_types:
+        fields = groups.get(bill_type, {})
+        columns = columns_by_type.get(bill_type, [])
+        bill_count = sum(1 for bill in bills if str(bill.get("bill_type") or "未分类") == bill_type)
+        body += (f'<section class="overview-type-section" data-bill-type="{escape(bill_type, quote=True)}">'
+                 f'<h3>{esc(bill_type)}　<small>{bill_count} 份账票 · {len(fields)} 个普通字段 · {len(columns)} 个表格列</small></h3>')
+        if fields:
+            body += ('<div class="wrap"><table><thead><tr><th>字段</th><th>C</th><th>W</th><th>M</th>'
+                     '<th>E</th><th>Z</th><th>有效字段精度</th><th>含空精度</th></tr></thead><tbody>')
+            for name, field_list in sorted(fields.items()):
+                metric = metrics_from_fields(field_list)
+                c = metric["counts"]
+                searchable = ' '.join([bill_type, name, *sorted(stems[bill_type])])
+                body += (f'<tr data-search="{escape(searchable, quote=True)}"><td>{esc(name)}</td>'
+                         + "".join(f'<td>{c[k]}</td>' for k in ("C","W","M","E","Z"))
+                         + f'<td>{rate(metric["valid_accuracy"])}</td>'
+                         + f'<td>{rate(metric["all_accuracy"])}</td></tr>')
+            body += '</tbody></table></div>'
+        if columns:
+            body += '<h4>表格字段列统计</h4>'
+            body += ('<div class="wrap"><table><thead><tr><th>表格</th><th>列</th>'
+                     '<th>C/W/M/E/Z</th><th>有效精度</th><th>含空精度</th></tr></thead><tbody>')
+            for item in sorted(columns, key=lambda x: (str(x.get("table") or ""), str(x.get("column") or ""))):
+                c = item.get("counts", {})
+                searchable = ' '.join([bill_type, str(item.get("table") or ""), str(item.get("column") or ""),
+                                       *sorted(stems[bill_type])])
+                body += (f'<tr data-search="{escape(searchable, quote=True)}"><td>{esc(item.get("table"))}</td>'
+                         f'<td>{esc(item.get("column"))}</td><td>'
+                         + "/".join(str(c.get(k, 0)) for k in ("C", "W", "M", "E", "Z"))
+                         + f'</td><td>{rate(item.get("valid_accuracy"))}</td>'
+                         f'<td>{rate(item.get("all_accuracy"))}</td></tr>')
+            body += '</tbody></table></div>'
+        if not fields and not columns:
+            body += '<p class="muted">本类型没有字段明细。</p>'
+        body += '</section>'
     body += '<h2>系统标记介入与漏检</h2>'
     body += '<p>系统指标仅基于 RESULT 中有效 needReview 标记，不将缺失值视为 false。</p>'
     body += '<div class="wrap"><table><thead><tr><th>维度</th><th>样本量</th><th>覆盖率</th><th>介入率</th><th>漏检率</th><th>TP/FP/FN/TN</th></tr></thead><tbody>'
@@ -164,23 +262,7 @@ def overview(snapshot: dict[str, Any], *, offline: bool = False) -> str:
                  f'<td>{rate(entry.get("miss_rate"))}</td><td>'
                  + "/".join(str(c.get(k,0)) for k in ("TP","FP","FN","TN")) + '</td></tr>')
     body += '</tbody></table></div>'
-    body += '<h2>表格字段元素级统计</h2>'
-    body += ('<p class="muted">遵循 C 平台行映射及逐单元格 C/W/M/E/Z 口径。'
-             '这里不是原 B 模块无序多重集合的 Precision/Recall/F1，避免混用指标。</p>')
-    body += '<div class="wrap"><table><thead><tr><th>账票类型</th><th>表格</th><th>列</th><th>C/W/M/E/Z</th><th>有效精度</th><th>含空精度</th></tr></thead><tbody>'
-    columns = summary.get("table_column_metrics", [])
-    for item in columns:
-        c = item.get("counts", {})
-        body += (f'<tr><td>{esc(item.get("bill_type"))}</td><td>{esc(item.get("table"))}</td><td>{esc(item.get("column"))}</td>'
-                 '<td>' + "/".join(str(c.get(k,0)) for k in ("C","W","M","E","Z"))
-                 + f'</td><td>{rate(item.get("valid_accuracy"))}</td>'
-                 f'<td>{rate(item.get("all_accuracy"))}</td></tr>')
-    body += '</tbody></table></div>' if columns else '<tr><td colspan="6">无表格字段</td></tr></tbody></table></div>'
-    body += ('<h2>账票纳入与排除</h2><p>'
-             f'候选 {summary.get("candidate_bills",len(bills))} 份；'
-             f'已评测 {len(bills)} 份；排除 {len(snapshot.get("exclusions", []))} 份。</p>')
-    for item in snapshot.get("exclusions", []):
-        body += f'<p>排除：{esc(item.get("stem"))} — {esc(item.get("reason"))}</p>'
+    body += '<p class="muted">表格字段列统计已归入上方对应账票类型，沿用 C 平台行映射及单元格口径。</p>'
     return page(snapshot, "精度与介入统计总览", "overview", body, offline=offline)
 
 

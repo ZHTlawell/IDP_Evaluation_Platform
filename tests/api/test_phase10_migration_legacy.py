@@ -53,7 +53,7 @@ def test_upgrade_legacy_scene_binding_retains_canonical_ids():
             (env_link_id,scene_id,"TEST","historical-scene-001"))
     upgrade("head")
     with sqlite3.connect(db_path) as conn:
-        assert conn.execute("select version_num from alembic_version").fetchone()[0]=="0022_phase11_live_schedules"
+        assert conn.execute("select version_num from alembic_version").fetchone()[0]=="0023_phase18_report_soft_delete"
         assert "credential_ciphertext" in {
             row[1] for row in conn.execute("PRAGMA table_info(phase10_api_environments)")
         }

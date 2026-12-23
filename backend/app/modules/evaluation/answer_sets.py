@@ -82,18 +82,65 @@ def _manifest(set_id):
     return result, hashlib.sha256(raw).hexdigest()
 
 
-def list_sets():
+def _detached_path():
+    return ev.WORKSPACE / "answer_sets" / ".detached.json"
+
+
+def _detached_ids():
+    path = _detached_path()
+    if not path.exists():
+        return set()
+    # Never follow an untrusted link or leave the local workspace.
+    validated = ev._workspace_file("answer_sets/.detached.json")
+    try:
+        data = json.loads(validated.read_text(encoding="utf-8"))
+        if not isinstance(data, list) or any(not isinstance(value, str) for value in data):
+            raise ValueError("invalid detached index")
+        return set(data)
+    except (ValueError, OSError) as exc:
+        raise ev.EvaluationServiceError("Answer-set association index invalid", 409) from exc
+
+
+def detach_set(set_id):
+    """Remove only the platform association, never the manifest or answer JSON."""
+    manifest, _ = _manifest(set_id)
+    ident = manifest["id"]
+    detached = _detached_ids()
+    if ident in detached:
+        raise ev.EvaluationServiceError("Answer-set association already removed", 404)
+    detached.add(ident)
+    ev._atomic_write(_detached_path(), ev._json_bytes(sorted(detached)))
+    return {"id": ident, "detached": True, "files_preserved": True}
+
+
+def restore_set(set_id):
+    """Re-register an existing answer set without rewriting its files."""
+    manifest, _ = _manifest(set_id)
+    ident = manifest["id"]
+    detached = _detached_ids()
+    if ident not in detached:
+        raise ev.EvaluationServiceError("Answer-set association is already active", 409)
+    detached.remove(ident)
+    ev._atomic_write(_detached_path(), ev._json_bytes(sorted(detached)))
+    return {"id": ident, "restored": True, "files_preserved": True}
+
+
+def list_sets(*, include_detached=False):
     root = _safe_root()
     if not root.exists():
         return {"items": []}
     items = []
+    detached = _detached_ids()
     for directory in root.iterdir():
         if directory.is_symlink() or getattr(directory, "is_junction", lambda: False)():
             continue
         if not directory.is_dir() or not (directory / "manifest.json").is_file():
             continue
+        is_detached = directory.name in detached
+        if is_detached and not include_detached:
+            continue
         manifest, digest = _manifest(directory.name)
-        items.append(_public(manifest, digest))
+        items.append({**_public(manifest, digest), "detached": is_detached})
     return {"items": sorted(items, key=lambda x: x["created_at"], reverse=True)}
 
 
@@ -229,6 +276,8 @@ def row_relations(actual, expected, manual=None):
 
 
 def prepare(db, rows, answer_set_id, dataset_id, recognition_date, folder_path="", bill_types=None, manual_mappings=None):
+    if str(answer_set_id) in _detached_ids():
+        raise ev.EvaluationServiceError("Answer-set association has been removed", 404)
     manifest, digest = _manifest(answer_set_id)
     index = {_entry_key(e): e for e in manifest["entries"]}
     if len(index) != len(manifest["entries"]):

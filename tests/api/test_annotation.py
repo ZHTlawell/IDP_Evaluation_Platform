@@ -476,17 +476,13 @@ def test_evaluation_api_uses_row_relations_and_keeps_immutable_snapshot(annotati
     assert summary["row_metrics"]["row_exact_accuracy"] == 1 / 3
 
     run_id = created["run_id"]
-    report = client.get(f"/api/v1/reports/{run_id}/html")
+    report = client.get(f"/api/v1/reports/{run_id}/html?view=overview")
     assert report.status_code == 200
-    assert "IDP 精度评测报告" in report.text
-    assert "表格列级精度" in report.text
-    assert "表格行异常明细" in report.text
-    assert "表格单元格识别值与标准答案对照" in report.text
-    assert 'id="table-cell-comparison"' in report.text
-    assert "N001" in report.text and "DELETED" in report.text
-    assert "2026-11-03" in report.text and "2026-11-02" in report.text
-    assert "源行：1 / 答案行：1" in report.text
-    assert "计入字段分母" in report.text
+    assert "精度与介入统计总览" in report.text
+    assert "按账票与单项字段统计" in report.text
+    assert "系统标记介入与漏检" in report.text
+    assert "原版综合报告" not in report.text
+    assert "账票纳入与排除" not in report.text
     frozen_html = report.text
     from io import BytesIO
     from zipfile import ZipFile
@@ -515,7 +511,7 @@ def test_evaluation_api_uses_row_relations_and_keeps_immutable_snapshot(annotati
     assert snapshot["answer_snapshot"]["fields"][0]["value"] == "山田太郎"
     assert snapshot["answer_version"] == 1
     assert historical.json()["data"]["summary"]["metrics"]["valid_accuracy"] == 0.5
-    frozen_again = client.get(f"/api/v1/reports/{run_id}/html")
+    frozen_again = client.get(f"/api/v1/reports/{run_id}/html?view=overview")
     assert frozen_again.status_code == 200
     assert frozen_again.text == frozen_html
     excel_after = client.get(f"/api/v1/reports/{run_id}/excel")
@@ -770,8 +766,8 @@ def test_custom_evaluation_applies_selected_fields_only(annotation_env):
     assert summary["system_review_bill_type_metrics"][0]["bill_type"] == "HG02-001"
     assert summary["system_review_bill_type_metrics"][0]["marker_distribution"]["ordinary_fields"]["coverage"] == 0
     report_html = client.get(f"/api/v1/reports/{response.json()['data']['run_id']}/html").text
-    assert "TOP 10" in report_html
-    assert "95.00%" in report_html
+    assert "精度与介入统计总览" in report_html
+    assert "按账票与单项字段统计" in report_html
     assert summary["system_review_field_metrics"][0]["name"] == "氏名"
     assert summary["system_review_column_metrics"] == []
     run_id = response.json()["data"]["run_id"]
@@ -780,12 +776,9 @@ def test_custom_evaluation_applies_selected_fields_only(annotation_env):
     assert historical["scope"]["selection"]["fields_by_type"]["HG02-001"] == ["id:f-001"]
     html = client.get(f"/api/v1/reports/{run_id}/html")
     assert html.status_code == 200
-    assert "自定义字段范围" in html.text
-    assert "系统介入与漏检指标" in html.text
-    assert "TOP 10" in html.text
-    assert "95.00%" in html.text
-    assert "needReview=true/1" in html.text
-    assert "语义状态：CONFIRMED" in html.text
+    assert "精度与介入统计总览" in html.text
+    assert "按账票与单项字段统计" in html.text
+    assert "系统标记介入与漏检" in html.text
     assert "needReview" in html.text
 
 

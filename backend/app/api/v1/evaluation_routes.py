@@ -4,7 +4,7 @@ from uuid import UUID
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -39,6 +39,11 @@ class AnswerSetCreate(BaseModel):
     folder_path: str = ""
 
 
+class ReportDeleteBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run_ids: list[UUID] = Field(min_length=1, max_length=200)
+
+
 class AnswerSetPreview(BaseModel):
     model_config = ConfigDict(extra="forbid")
     dataset_id: UUID
@@ -62,9 +67,29 @@ def answer_set_recognition_dates(dataset_id: UUID, folder_path: str = "",
 
 
 @router.get("/answer-sets")
-def list_answer_sets():
+def list_answer_sets(include_detached: bool = False):
     try:
-        return {"data": answer_sets.list_sets()}
+        return {"data": answer_sets.list_sets(include_detached=include_detached)}
+    except service.EvaluationServiceError as exc:
+        _raise(exc)
+
+
+@router.delete("/answer-sets/{set_id}")
+def detach_answer_set(set_id: UUID):
+    try:
+        result = answer_sets.detach_set(str(set_id))
+        emit_event("evaluation", "answer_set_detached", status="SUCCEEDED", answer_set_id=str(set_id))
+        return {"data": result}
+    except service.EvaluationServiceError as exc:
+        _raise(exc)
+
+
+@router.post("/answer-sets/{set_id}/restore")
+def restore_answer_set(set_id: UUID):
+    try:
+        result = answer_sets.restore_set(str(set_id))
+        emit_event("evaluation", "answer_set_restored", status="SUCCEEDED", answer_set_id=str(set_id))
+        return {"data": result}
     except service.EvaluationServiceError as exc:
         _raise(exc)
 
@@ -156,6 +181,26 @@ def reports(
         _raise(exc)
 
 
+@router.post("/reports/delete-batch")
+def delete_report_batch(body: ReportDeleteBatch, db: Session = Depends(get_session)):
+    try:
+        result = service.delete_reports(db, [str(run_id) for run_id in body.run_ids])
+        emit_event("report", "reports_archived", status="SUCCEEDED", count=result["deleted"])
+        return {"data": result}
+    except service.EvaluationServiceError as exc:
+        _raise(exc)
+
+
+@router.delete("/reports/{run_id}")
+def delete_report(run_id: UUID, db: Session = Depends(get_session)):
+    try:
+        result = service.delete_reports(db, [str(run_id)])
+        emit_event("report", "report_archived", status="SUCCEEDED", run_id=str(run_id))
+        return {"data": result}
+    except service.EvaluationServiceError as exc:
+        _raise(exc)
+
+
 @router.get("/reports/compare")
 def report_compare(
     baseline_run_id: UUID,
@@ -181,15 +226,10 @@ def report_trend(run_id: UUID, db: Session = Depends(get_session)):
 @router.get("/reports/{run_id}/html")
 def report_html(
     run_id: UUID,
-    view: Literal["overview", "fields", "tables", "legacy"] = Query("legacy"),
+    view: Literal["overview", "fields", "tables"] = Query("overview"),
     db: Session = Depends(get_session),
 ):
     try:
-        if view == "legacy":
-            path = service.resolve_report_html(db, str(run_id))
-            emit_event("report", "html_report_served", run_id=str(run_id),
-                       stage="render", status="SUCCEEDED")
-            return FileResponse(path, media_type="text/html; charset=utf-8")
         return Response(
             content=service.render_report_view(db, str(run_id), view),
             media_type="text/html; charset=utf-8",

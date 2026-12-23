@@ -1112,8 +1112,8 @@ def create_evaluation(db: Session, *, recognition_date: str,
     if split_reports.contains_ivs(json.dumps(result_snapshot, ensure_ascii=False)):
         _ensure_report_ivs_font()
     _atomic_write(report_path, html.encode("utf-8"))
-    # Keep the legacy report as an immutable snapshot; additionally save the
-    # three B-module-style HTML documents, each from this same evaluation.
+    # Preserve the original immutable artifact for compatibility; expose only
+    # the three focused report views to users.
     independent_paths = []
     try:
         for view in ("overview", "fields", "tables"):
@@ -1167,7 +1167,7 @@ def get_evaluation(db: Session, run_id: str) -> dict[str, Any]:
 
 def list_reports(db: Session, *, recognition_date: str | None = None,
                  page: int = 1, page_size: int = 30) -> dict[str, Any]:
-    query = select(EvaluationRun)
+    query = select(EvaluationRun).where(EvaluationRun.deleted_at.is_(None))
     if recognition_date:
         query = query.where(EvaluationRun.recognition_date == recognition_date)
     total = len(list(db.scalars(query)))
@@ -1179,6 +1179,28 @@ def list_reports(db: Session, *, recognition_date: str | None = None,
         "scope": json.loads(run.scope_json),
         "summary": json.loads(run.summary_json), "created_at": run.created_at,
     } for run in runs], "total": total, "page": page, "page_size": page_size}
+
+
+def delete_reports(db: Session, run_ids: list[str]) -> dict[str, Any]:
+    """Hide reports in the archive; preserve snapshots and quality references."""
+    unique = list(dict.fromkeys(run_ids))
+    if not unique or len(unique) > 200:
+        raise EvaluationServiceError("Select between 1 and 200 reports")
+    runs = list(db.scalars(select(EvaluationRun).where(EvaluationRun.id.in_(unique))))
+    if len(runs) != len(unique) or any(run.deleted_at is not None for run in runs):
+        raise EvaluationServiceError("One or more reports do not exist in the active archive", 404)
+    deleted_at = datetime.now(timezone.utc).isoformat()
+    for run in runs:
+        run.deleted_at = deleted_at
+    db.commit()
+    return {"deleted": len(runs), "run_ids": unique, "files_preserved": True}
+
+
+def _active_run(db: Session, run_id: str) -> EvaluationRun:
+    run = db.get(EvaluationRun, run_id)
+    if run is None or run.deleted_at is not None:
+        raise EvaluationServiceError("Report not found", 404)
+    return run
 
 
 def _run_comparison_payload(run: EvaluationRun) -> dict[str, Any]:
@@ -1194,21 +1216,18 @@ def _run_comparison_payload(run: EvaluationRun) -> dict[str, Any]:
 
 
 def compare_evaluation_runs(db: Session, baseline_run_id: str, target_run_id: str) -> dict[str, Any]:
-    baseline = db.get(EvaluationRun, baseline_run_id)
-    target = db.get(EvaluationRun, target_run_id)
-    if baseline is None or target is None:
-        raise EvaluationServiceError("One or both evaluation runs were not found", 404)
+    baseline = _active_run(db, baseline_run_id)
+    target = _active_run(db, target_run_id)
     if baseline.id == target.id:
         raise EvaluationServiceError("请选择两个不同的评测版本")
     return build_comparison(_run_comparison_payload(baseline), _run_comparison_payload(target))
 
 
 def get_evaluation_trend(db: Session, run_id: str) -> dict[str, Any]:
-    baseline = db.get(EvaluationRun, run_id)
-    if baseline is None:
-        raise EvaluationServiceError("Evaluation run not found", 404)
+    baseline = _active_run(db, run_id)
     baseline_payload = _run_comparison_payload(baseline)
-    runs = list(db.scalars(select(EvaluationRun).order_by(EvaluationRun.created_at.asc(), EvaluationRun.id.asc())))
+    runs = list(db.scalars(select(EvaluationRun).where(EvaluationRun.deleted_at.is_(None))
+                           .order_by(EvaluationRun.created_at.asc(), EvaluationRun.id.asc())))
     points: list[dict[str, Any]] = []
     excluded = 0
     for run in runs:
@@ -1233,9 +1252,7 @@ def get_evaluation_trend(db: Session, run_id: str) -> dict[str, Any]:
 
 def resolve_report_html(db: Session, run_id: str) -> Path:
     """Return original immutable HTML artifact for backwards compatibility."""
-    run = db.get(EvaluationRun, run_id)
-    if run is None:
-        raise EvaluationServiceError("Report not found", 404)
+    run = _active_run(db, run_id)
     return _workspace_file(run.report_relative_path)
 
 
@@ -1247,9 +1264,7 @@ def render_report_view(db: Session, run_id: str, view: str) -> str:
     """
     if view not in {"overview", "fields", "tables"}:
         raise EvaluationServiceError("Unknown report view", 422)
-    run = db.get(EvaluationRun, run_id)
-    if run is None:
-        raise EvaluationServiceError("Report not found", 404)
+    run = _active_run(db, run_id)
     try:
         snapshot = json.loads(run.result_json)
         if not isinstance(snapshot, dict) or not isinstance(snapshot.get("bills"), list):
@@ -1264,9 +1279,7 @@ def render_report_view(db: Session, run_id: str, view: str) -> str:
 
 def export_evaluation_excel(db: Session, run_id: str) -> tuple[bytes, str]:
     """Export only the immutable EvaluationRun snapshot; never reload source RESULT files."""
-    run = db.get(EvaluationRun, run_id)
-    if run is None:
-        raise EvaluationServiceError("Evaluation run not found", 404)
+    run = _active_run(db, run_id)
     snapshot = {
         "run_id": run.id,
         "recognition_date": run.recognition_date,

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { apiGet } from '../../api/client'
+import { apiDelete, apiGet, apiPost } from '../../api/client'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import ListPagination from '../../components/ListPagination.vue'
 import PaginatedTable from '../../components/PaginatedTable.vue'
 
@@ -50,6 +51,8 @@ type Trend = {baseline_run_id:string;recognition_date:string;rule_version:string
 const activeSection = ref<'list' | 'compare' | 'trend'>('list')
 const tabItems = [{label:'报告列表',value:'list'},{label:'版本对比',value:'compare'},{label:'质量趋势',value:'trend'}] as const
 const reports = ref<Report[]>([])
+const selectedRunIds = ref<string[]>([])
+const deleting = ref(false)
 const reportOptions = ref<Report[]>([])
 const total = ref(0)
 const loading = ref(false)
@@ -148,6 +151,9 @@ async function load() {
     const data = await apiGet<{items: Report[]; total: number}>('/reports?page=' + page.value + '&page_size=' + pageSize)
     reports.value = data.items
     total.value = data.total
+    selectedRunIds.value = []
+    if (page.value > 1 && !data.items.length && data.total > 0) { page.value--; await load(); return }
+    if (!data.total) { baselineRunId.value=''; targetRunId.value=''; trendRunId.value=''; comparison.value=null; trend.value=null }
     if (!baselineRunId.value && reports.value.length) baselineRunId.value = reports.value[Math.min(1, reports.value.length - 1)].run_id
     if (!targetRunId.value && reports.value.length) targetRunId.value = reports.value[0].run_id
     if (!trendRunId.value && reports.value.length) trendRunId.value = reports.value[0].run_id
@@ -189,7 +195,31 @@ async function loadTrend() {
     loadingTrend.value = false
   }
 }
-function openReport(id: string, view: 'overview' | 'fields' | 'tables' | 'legacy' = 'overview') {
+async function deleteSelectedReports(ids: string[]) {
+  if (!ids.length || deleting.value) return
+  try {
+    await ElMessageBox.confirm(
+      `确认从历史报告列表移除 ${ids.length} 份报告吗？移除后不参与版本对比和质量趋势；已生成快照和文件保留。`,
+      '移除历史报告', {type:'warning',confirmButtonText:'确认移除',cancelButtonText:'取消'}
+    )
+  } catch { return }
+  deleting.value=true
+  error.value=''
+  try {
+    if(ids.length===1) await apiDelete('/reports/'+encodeURIComponent(ids[0]))
+    else await apiPost('/reports/delete-batch',{run_ids:ids})
+    comparison.value=null;trend.value=null
+    await refreshReports()
+    const currentIds = new Set(reportOptions.value.map(item=>item.run_id))
+    if (!currentIds.has(baselineRunId.value)) baselineRunId.value=reportOptions.value[Math.min(1,reportOptions.value.length-1)]?.run_id??''
+    if (!currentIds.has(targetRunId.value)) targetRunId.value=reportOptions.value[0]?.run_id??''
+    if (!currentIds.has(trendRunId.value)) trendRunId.value=reportOptions.value[0]?.run_id??''
+    ElMessage.success(`已移除 ${ids.length} 份报告，报告文件已保留`)
+  } catch(err) {error.value=err instanceof Error?err.message:'报告移除失败'}
+  finally {deleting.value=false}
+}
+function onReportSelectionChange(rows:Report[]) {selectedRunIds.value=rows.map(row=>row.run_id)}
+function openReport(id: string, view: 'overview' | 'fields' | 'tables' = 'overview') {
   window.open('/api/v1/reports/' + encodeURIComponent(id) + '/html?view=' + view, '_blank', 'noopener')
 }
 function exportExcel(id: string) {
@@ -323,8 +353,10 @@ onMounted(refreshReports)
   </section>
 
   <section v-show="activeSection==='list'" class="analysis-panel report-panel">
-    <div class="section-heading"><div><h2>历史报告列表</h2><p>每次评测均保存独立结果快照；后续修改标准答案不会改变历史报告</p></div></div>
-    <el-table v-loading="loading" :data="reports" stripe empty-text="暂无历史评测报告">
+    <div class="section-heading"><div><h2>历史报告列表</h2><p>可移除报告关联，保留评测快照和文件；后续修改标准答案不会改变历史报告。</p></div>
+      <el-button type="danger" plain :disabled="!selectedRunIds.length||deleting" :loading="deleting" @click="deleteSelectedReports([...selectedRunIds])">批量移除（{{selectedRunIds.length}}）</el-button></div>
+    <el-table v-loading="loading" :data="reports" row-key="run_id" stripe empty-text="暂无历史评测报告" @selection-change="onReportSelectionChange">
+      <el-table-column type="selection" width="45" />
       <el-table-column prop="recognition_date" label="识别日期" width="120"/>
       <el-table-column label="评测编号" min-width="160"><template #default="{row}"><span class="report-run-id" :title="row.run_id">{{row.run_id.slice(0,8)}}…</span></template></el-table-column>
       <el-table-column prop="rule_version" label="规则版本" width="100"/>
@@ -338,8 +370,8 @@ onMounted(refreshReports)
           <el-button type="primary" link @click="openReport(row.run_id, 'overview')">精度总览</el-button>
           <el-button type="primary" link @click="openReport(row.run_id, 'fields')">文本字段</el-button>
           <el-button type="primary" link @click="openReport(row.run_id, 'tables')">表格字段</el-button>
-          <el-button link @click="openReport(row.run_id, 'legacy')">原版</el-button>
           <el-button type="success" link @click="exportExcel(row.run_id)">导出 Excel</el-button>
+          <el-button type="danger" link :disabled="deleting" @click="deleteSelectedReports([row.run_id])">移除</el-button>
         </template>
       </el-table-column>
     </el-table>

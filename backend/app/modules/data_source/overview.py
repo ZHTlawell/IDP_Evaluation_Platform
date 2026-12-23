@@ -81,7 +81,7 @@ def list_dataset_reports(db: Session, dataset_id: str, recognition_date: str | N
     bill_sets: dict[str, set[str]] = {}
     for bill_id, day in bill_rows:
         bill_sets.setdefault(day, set()).add(bill_id)
-    query = select(EvaluationRun).order_by(EvaluationRun.created_at.desc())
+    query = select(EvaluationRun).where(EvaluationRun.deleted_at.is_(None)).order_by(EvaluationRun.created_at.desc())
     if recognition_date:
         query = query.where(EvaluationRun.recognition_date == recognition_date)
     items = []

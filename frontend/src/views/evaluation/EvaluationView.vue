@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { apiGet, apiPost, apiPut } from '../../api/client'
+import { apiDelete, apiGet, apiPost, apiPut } from '../../api/client'
 import PaginatedTable from '../../components/PaginatedTable.vue'
 
 type BillOption = { id: string; stem: string; bill_type: string | null; annotation_state: string; has_exception: boolean }
@@ -46,7 +46,7 @@ type SavedConfig = { id: string; name: string; scope: Record<string, any> }
 type FolderNode = { label: string; path: string; total: number; children: FolderNode[] }
 type DatasetFolders = { dataset_id: string; dataset_name?: string; total: number; folders: FolderNode[] }
 type FolderOption = { label: string; value: string; children?: FolderOption[] }
-type AnswerSet = { id:string; name:string; dataset_name:string; recognition_date:string; folder_path:string; total:number; directory:string; skipped:unknown[];manifest_sha256:string }
+type AnswerSet = { id:string; name:string; dataset_name:string; recognition_date:string; folder_path:string; total:number; directory:string; skipped:unknown[];manifest_sha256:string;detached?:boolean }
 type RowReview = {bill_id:string;stem:string;source_sha256:string;answer_sha256:string;
   tables:Array<{table_key:string;table_name:string;actual_rows:Record<string,unknown>[];answer_rows:Record<string,unknown>[];suggested:number[]}>}
 type AnswerPlan = { answer_set:AnswerSet; candidate_bills:number; matched:number; excluded:number; unmatched_answers:number; exclusions:Array<{bill_id:string;stem:string;reason:string}>; unused_answers:Array<{source_relative_path:string;stem:string}>;row_reviews?:RowReview[] }
@@ -95,6 +95,10 @@ const directoryOptions = computed<FolderOption[]>(() => {
 })
 const answerSets=ref<AnswerSet[]>([])
 const answerSetId=ref('')
+const detachingAnswerSet=ref(false)
+const restoreAnswerSetDialog=ref(false)
+const detachedAnswerSets=ref<AnswerSet[]>([])
+const restoringAnswerSet=ref(false)
 const plan=ref<AnswerPlan|null>(null)
 const checking=ref(false)
 const allowPartial=ref(false)
@@ -145,6 +149,45 @@ async function loadDirectoriesAndAnswers(){
     datasets.value=dirs.items
     answerSets.value=sets.items
   }catch(err){ElMessage.error(err instanceof Error?err.message:'目录或标准答案集加载失败')}
+}
+async function openDetachedAnswerSets() {
+  try {
+    const result=await apiGet<{items:AnswerSet[]}>('/answer-sets?include_detached=true')
+    detachedAnswerSets.value=result.items.filter(item=>item.detached)
+    restoreAnswerSetDialog.value=true
+  }catch(err){ElMessage.error(err instanceof Error?err.message:'已解除目录加载失败')}
+}
+async function restoreAnswerSetAssociation(id:string) {
+  if(restoringAnswerSet.value)return
+  restoringAnswerSet.value=true
+  try {
+    await apiPost('/answer-sets/'+encodeURIComponent(id)+'/restore')
+    await loadDirectoriesAndAnswers()
+    detachedAnswerSets.value=detachedAnswerSets.value.filter(item=>item.id!==id)
+    answerSetId.value=id
+    ElMessage.success('已恢复目录关联，复用原有标准答案文件')
+    if(!detachedAnswerSets.value.length)restoreAnswerSetDialog.value=false
+  }catch(err){ElMessage.error(err instanceof Error?err.message:'恢复目录关联失败')}
+  finally{restoringAnswerSet.value=false}
+}
+async function removeAnswerSetAssociation() {
+  const answer=selectedAnswerSet.value
+  if(!answer||detachingAnswerSet.value||running.value||checking.value)return
+  try {
+    await ElMessageBox.confirm(
+      `确认从平台移除标准答案目录「${answer.name}」的登记吗？目录内 ${answer.total} 份标准答案 JSON、清单及历史评测报告均不会删除。可通过「恢复已解除目录」重新关联原答案集。`,
+      '解除标准答案目录关联',{type:'warning',confirmButtonText:'确认解除',cancelButtonText:'取消'}
+    )
+  }catch{return}
+  detachingAnswerSet.value=true
+  try{
+    await apiDelete('/answer-sets/'+encodeURIComponent(answer.id))
+    clearPlan()
+    answerSetId.value=''
+    await loadDirectoriesAndAnswers()
+    ElMessage.success('目录关联已解除，标准答案文件保持不变')
+  }catch(err){ElMessage.error(err instanceof Error?err.message:'解除目录关联失败')}
+  finally{detachingAnswerSet.value=false}
 }
 async function checkMatching(){
   if(!independentMode.value||!targetFolder.value||!answerSetId.value||!isDataReady.value)return
@@ -415,7 +458,7 @@ function navigateAnnotation(){
  }})
 }
 function openReport() {
-  if (run.value) window.open('/api/v1/reports/' + run.value.run_id + '/html', '_blank', 'noopener')
+  if (run.value) window.open('/api/v1/reports/' + run.value.run_id + '/html?view=overview', '_blank', 'noopener')
 }
 function exportExcel() {
   if (!run.value || exportingExcel.value) return
@@ -464,7 +507,11 @@ onMounted(loadBills)
         </el-select>
         <small v-if="selectedAnswerSet">{{selectedAnswerSet.directory}}</small>
       </div>
-      <el-button @click="loadDirectoriesAndAnswers">刷新目录</el-button>
+      <div class="answer-set-actions">
+        <el-button type="danger" plain :disabled="!selectedAnswerSet||running||checking" :loading="detachingAnswerSet" @click="removeAnswerSetAssociation">解除关联</el-button>
+        <el-button @click="loadDirectoriesAndAnswers">刷新目录</el-button>
+        <el-button link @click="openDetachedAnswerSets">恢复已解除目录</el-button>
+      </div>
     </div>
     <div class="config-row">
       <div class="date-field"><label>识别日期</label>
@@ -759,6 +806,18 @@ onMounted(loadBills)
       <el-button type="primary" :disabled="!reviewReady" @click="confirmRowMapping">确认并重新检查</el-button>
     </template>
   </el-dialog>
+  <el-dialog v-model="restoreAnswerSetDialog" title="恢复已解除的标准答案目录" width="640px">
+    <p class="scope-note">仅恢复平台关联，复用原有 JSON 和清单，不复制或修改文件。</p>
+    <el-table :data="detachedAnswerSets" empty-text="暂无已解除的目录" size="small">
+      <el-table-column prop="name" label="目录名称" min-width="150"/>
+      <el-table-column prop="recognition_date" label="识别日期" width="125"/>
+      <el-table-column prop="total" label="答案数" width="85"/>
+      <el-table-column label="操作" width="95"><template #default="{row}">
+        <el-button type="primary" link :loading="restoringAnswerSet" @click="restoreAnswerSetAssociation(row.id)">恢复</el-button>
+      </template></el-table-column>
+    </el-table>
+    <template #footer><el-button @click="restoreAnswerSetDialog=false">关闭</el-button></template>
+  </el-dialog>
 </template>
 
 <style scoped>
@@ -795,6 +854,8 @@ onMounted(loadBills)
 .independent-config{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:12px;align-items:end;margin-bottom:12px}
 .independent-config label{display:block;font-size:12px;margin-bottom:5px;color:var(--el-text-color-regular)}
 .independent-config small{font-size:10px;word-break:break-all;color:var(--el-text-color-secondary)}
+.answer-set-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:end;justify-content:flex-start}
+.answer-set-actions .el-button{margin-left:0}
 .answer-match-result{margin:12px 0;display:grid;gap:8px}
 @media(max-width:760px){.independent-config{grid-template-columns:1fr}}
 .row-review-list,.row-review-table{border:1px solid var(--el-border-color-light);padding:12px;border-radius:6px;margin:8px 0}

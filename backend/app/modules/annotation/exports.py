@@ -297,6 +297,10 @@ def create_export(db: Session, *, json_format: bool, excel: bool, images: bool,
                     try:
                         payload, answer, source_data = _verified_answer(db, bill, annotation)
                         stem = _component(bill.stem)
+                        source_stem = _relative(source.relative_path).stem
+                        bill_label = (stem[len(source_stem) + 1:]
+                                      if stem.casefold().startswith((source_stem + "_").casefold())
+                                      else stem)
                         xlsx = _workbook(answer, source_data) if excel else None
                     except (ValueError, OSError, UnicodeError):
                         records.append(prefix + ["跳过", "标准答案或字段格式不可用"])
@@ -304,9 +308,9 @@ def create_export(db: Session, *, json_format: bool, excel: bool, images: bool,
                         issues = True
                         continue
                     if json_format:
-                        z.writestr(_available_name(folder / "OCR抽出データ" / (stem + ".json"), used), payload)
+                        z.writestr(_available_name(folder / f"OCR抽出データ_{bill_label}.json", used), payload)
                     if xlsx is not None:
-                        z.writestr(_available_name(folder / "OCR抽出データ" / (stem + ".xlsx"), used), xlsx)
+                        z.writestr(_available_name(folder / f"OCR抽出データ_{bill_label}.xlsx", used), xlsx)
                     exported += 1
                     exported_source = True
                     notes = []
@@ -319,7 +323,11 @@ def create_export(db: Session, *, json_format: bool, excel: bool, images: bool,
                         for artifact in artifacts:
                             try:
                                 asset = service._workspace_file(artifact.relative_path)
-                                entry = _available_name(folder / "AI前処理後のファイル" / _component(asset.name), used)
+                                asset_name = _component(asset.name)
+                                asset_stem = Path(asset_name).stem
+                                if asset_stem.casefold().startswith((source_stem + "_").casefold()):
+                                    asset_name = asset_stem[len(source_stem) + 1:] + Path(asset_name).suffix
+                                entry = _available_name(folder / f"AI前処理後のファイル_{asset_name}", used)
                             except (ValueError, OSError):
                                 notes.append("部分导出图不可用或校验失败")
                                 continue
@@ -334,7 +342,7 @@ def create_export(db: Session, *, json_format: bool, excel: bool, images: bool,
                         if item.source_hash != source.sha256:
                             raise Error("原图与识别记录不一致", 409)
                         asset, customer = _original_path(ds, source)
-                        entry = _available_name(folder / "元ファイル" / _relative(source.relative_path).name, used)
+                        entry = _available_name(folder / f"元ファイル{_relative(source.relative_path).suffix}", used)
                     except (ValueError, OSError):
                         asset = None
                     try:

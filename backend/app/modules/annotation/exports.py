@@ -23,6 +23,16 @@ from app.modules.data_source import service as sources
 from app.modules.data_source.customer_guard import customer_access_allowed
 
 Error = service.AnnotationServiceError
+_LOGICAL_SUFFIX = re.compile(r"(?:^|_)(D\d+(?:_P\d+)?|\(\d+\))$", re.IGNORECASE)
+
+
+def _logical_label(stem: str, bill_id: str) -> str:
+    """Return a short stable export label, never repeat the source filename."""
+    match = _LOGICAL_SUFFIX.search(stem)
+    if match:
+        return _component(match.group(1))
+    # A non-standard stem must not reintroduce a potentially very long source name.
+    return _component("B" + re.sub(r"[^A-Za-z0-9]", "", bill_id)[:8].upper())
 
 
 class AttachmentUnavailable(ValueError):
@@ -297,10 +307,7 @@ def create_export(db: Session, *, json_format: bool, excel: bool, images: bool,
                     try:
                         payload, answer, source_data = _verified_answer(db, bill, annotation)
                         stem = _component(bill.stem)
-                        source_stem = _relative(source.relative_path).stem
-                        bill_label = (stem[len(source_stem) + 1:]
-                                      if stem.casefold().startswith((source_stem + "_").casefold())
-                                      else stem)
+                        bill_label = _logical_label(stem, bill.id)
                         xlsx = _workbook(answer, source_data) if excel else None
                     except (ValueError, OSError, UnicodeError):
                         records.append(prefix + ["跳过", "标准答案或字段格式不可用"])
@@ -324,10 +331,10 @@ def create_export(db: Session, *, json_format: bool, excel: bool, images: bool,
                             try:
                                 asset = service._workspace_file(artifact.relative_path)
                                 asset_name = _component(asset.name)
-                                asset_stem = Path(asset_name).stem
-                                if asset_stem.casefold().startswith((source_stem + "_").casefold()):
-                                    asset_name = asset_stem[len(source_stem) + 1:] + Path(asset_name).suffix
-                                entry = _available_name(folder / f"AI前処理後のファイル_{asset_name}", used)
+                                asset_label = _logical_label(Path(asset_name).stem, bill.id)
+                                entry = _available_name(
+                                    folder / f"AI前処理後のファイル_{asset_label}{Path(asset_name).suffix}", used
+                                )
                             except (ValueError, OSError):
                                 notes.append("部分导出图不可用或校验失败")
                                 continue

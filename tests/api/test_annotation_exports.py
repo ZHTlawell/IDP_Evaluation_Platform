@@ -37,6 +37,15 @@ def prepare(annotation_env, monkeypatch):
     return client, ids, dataset_id, answer_path, original, image_bytes
 
 
+def test_logical_export_label_does_not_repeat_long_source_filename():
+    from app.modules.annotation.exports import _logical_label
+
+    long_stem = "00046_00005_20250128-301_01122195-004_D1"
+    assert _logical_label(long_stem, "bill-12345678") == "D1"
+    assert _logical_label(long_stem + "_P02", "bill-12345678") == "D1_P02"
+    assert _logical_label("nonstandard-long-source-name", "bill-12345678") == "BBILL1234"
+
+
 def test_folder_export_formats_structure_and_skip(annotation_env, monkeypatch):
     client, ids, dataset_id, answer_path, original, image = prepare(annotation_env, monkeypatch)
     scope = {"dataset_id": dataset_id, "folder_path": "folder"}

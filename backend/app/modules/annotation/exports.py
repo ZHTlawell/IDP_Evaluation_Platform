@@ -26,13 +26,28 @@ Error = service.AnnotationServiceError
 _LOGICAL_SUFFIX = re.compile(r"(?:^|_)(D\d+(?:_P\d+)?|\(\d+\))$", re.IGNORECASE)
 
 
-def _logical_label(stem: str, bill_id: str) -> str:
-    """Return a short stable export label, never repeat the source filename."""
-    match = _LOGICAL_SUFFIX.search(stem)
-    if match:
-        return _component(match.group(1))
-    # A non-standard stem must not reintroduce a potentially very long source name.
-    return _component("B" + re.sub(r"[^A-Za-z0-9]", "", bill_id)[:8].upper())
+def _bill_labels(bills: list[Bill]) -> dict[str, str]:
+    """Use no suffix for a single bill; reserve unique human-readable labels otherwise."""
+    if len(bills) == 1:
+        return {bills[0].id: ""}
+    labels = {}
+    used = set()
+    for bill in bills:
+        match = _LOGICAL_SUFFIX.search(bill.stem)
+        if match and match.group(1).upper() not in used:
+            label = match.group(1).upper()
+            labels[bill.id] = "_" + label
+            used.add(label)
+    index = 1
+    for bill in bills:
+        if bill.id in labels:
+            continue
+        while f"D{index}" in used:
+            index += 1
+        label = f"D{index}"
+        labels[bill.id] = "_" + label
+        used.add(label)
+    return labels
 
 
 class AttachmentUnavailable(ValueError):
@@ -297,6 +312,8 @@ def create_export(db: Session, *, json_format: bool, excel: bool, images: bool,
                 folder = folders[key]
                 exported_source = False
                 source, item, _, _ = rows[0]
+                labels = _bill_labels(list(db.scalars(select(Bill).where(
+                    Bill.item_id == item.id).order_by(Bill.stem, Bill.id))))
                 for source, item, bill, annotation in rows:
                     prefix = [source.relative_path.replace("\\", "/"), bill.stem if bill else "", item.recognition_date]
                     if not _eligible(bill, annotation):
@@ -306,8 +323,7 @@ def create_export(db: Session, *, json_format: bool, excel: bool, images: bool,
                         continue
                     try:
                         payload, answer, source_data = _verified_answer(db, bill, annotation)
-                        stem = _component(bill.stem)
-                        bill_label = _logical_label(stem, bill.id)
+                        bill_label = labels[bill.id]
                         xlsx = _workbook(answer, source_data) if excel else None
                     except (ValueError, OSError, UnicodeError):
                         records.append(prefix + ["跳过", "标准答案或字段格式不可用"])
@@ -315,9 +331,9 @@ def create_export(db: Session, *, json_format: bool, excel: bool, images: bool,
                         issues = True
                         continue
                     if json_format:
-                        z.writestr(_available_name(folder / f"OCR抽出データ_{bill_label}.json", used), payload)
+                        z.writestr(_available_name(folder / f"OCR抽出データ{bill_label}.json", used), payload)
                     if xlsx is not None:
-                        z.writestr(_available_name(folder / f"OCR抽出データ_{bill_label}.xlsx", used), xlsx)
+                        z.writestr(_available_name(folder / f"OCR抽出データ{bill_label}.xlsx", used), xlsx)
                     exported += 1
                     exported_source = True
                     notes = []
@@ -327,13 +343,13 @@ def create_export(db: Session, *, json_format: bool, excel: bool, images: bool,
                         ).order_by(BillArtifactFile.relative_path)))
                         if not artifacts:
                             notes.append("未找到导出图")
-                        for artifact in artifacts:
+                        for page_index, artifact in enumerate(artifacts, 1):
                             try:
                                 asset = service._workspace_file(artifact.relative_path)
                                 asset_name = _component(asset.name)
-                                asset_label = _logical_label(Path(asset_name).stem, bill.id)
+                                page_label = f"_P{page_index}" if len(artifacts) > 1 else ""
                                 entry = _available_name(
-                                    folder / f"AI前処理後のファイル_{asset_label}{Path(asset_name).suffix}", used
+                                    folder / f"AI前処理後のファイル{bill_label}{page_label}{Path(asset_name).suffix}", used
                                 )
                             except (ValueError, OSError):
                                 notes.append("部分导出图不可用或校验失败")

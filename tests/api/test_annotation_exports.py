@@ -38,12 +38,12 @@ def prepare(annotation_env, monkeypatch):
 
 
 def test_logical_export_label_does_not_repeat_long_source_filename():
-    from app.modules.annotation.exports import _logical_label
+    from app.modules.annotation.exports import _bill_labels
 
-    long_stem = "00046_00005_20250128-301_01122195-004_D1"
-    assert _logical_label(long_stem, "bill-12345678") == "D1"
-    assert _logical_label(long_stem + "_P02", "bill-12345678") == "D1_P02"
-    assert _logical_label("nonstandard-long-source-name", "bill-12345678") == "BBILL1234"
+    a = Bill(id="internal-a", stem="00046_00005_20250128-301")
+    b = Bill(id="internal-b", stem="long_source_D1")
+    assert _bill_labels([a]) == {"internal-a": ""}
+    assert _bill_labels([a, b]) == {"internal-a": "_D2", "internal-b": "_D1"}
 
 
 def test_folder_export_formats_structure_and_skip(annotation_env, monkeypatch):
@@ -71,6 +71,25 @@ def test_folder_export_formats_structure_and_skip(annotation_env, monkeypatch):
         assert wb["テキスト項目"]["B2"].data_type == "s"
         assert wb["テキスト項目"]["B3"].value == "00012345678901234567890"
         assert list(wb["明細"].values) == [("診療日", "金額"), ("2026-11-01", "100"), ("2026-11-02", "200")]
+
+
+def test_single_bill_zip_has_no_suffix(annotation_env, monkeypatch):
+    client, ids, _, answer, original, image = prepare(annotation_env, monkeypatch)
+    with Session(ids["engine"]) as db:
+        from app.models.phase2 import BillArtifactFile
+        other = db.query(Bill).filter(Bill.item_id == ids["item"], Bill.id != ids["bill"]).all()
+        for bill in other:
+            db.query(BillArtifactFile).filter_by(bill_id=bill.id).delete()
+            db.delete(bill)
+        db.get(Bill, ids["bill"]).stem = "00046_00005_20250128-301"
+        db.commit()
+    result = client.post("/api/v1/annotation/exports", json={"bill_id": ids["bill"]})
+    assert result.status_code == 200, result.text
+    with zipfile.ZipFile(io.BytesIO(result.content)) as z:
+        base = "demo/folder/claim/"
+        assert set(z.namelist()) == {base + n for n in ["OCR抽出データ.json", "OCR抽出データ.xlsx", "AI前処理後のファイル.png", "元ファイル.pdf"]}
+        assert z.read(base + "OCR抽出データ.json") == answer.read_bytes()
+        assert z.read(base + "AI前処理後のファイル.png") == image
 
 
 def test_single_options_and_latest_no_historical_fallback(annotation_env, monkeypatch):
@@ -193,5 +212,5 @@ def test_folder_exports_all_latest_bills_over_page_size_and_preserves_subfolders
         names = z.namelist()
         json_names = [n for n in names if n.endswith(".json")]
         assert len(json_names) == len(set(n.casefold() for n in json_names)) == 13
-        assert any("demo/folder/sub/11/claim/OCR抽出データ_" in n for n in json_names)
+        assert "demo/folder/sub/11/claim/OCR抽出データ.json" in json_names
         assert len([n for n in json_names if n.startswith("demo/folder/claim")]) == 2

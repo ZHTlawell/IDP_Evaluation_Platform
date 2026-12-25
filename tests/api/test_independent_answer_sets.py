@@ -31,6 +31,7 @@ def test_independent_answer_set_cross_date(annotation_env):
         second=Bill(item_id=new_item.id,stem="claim_D2",bill_type=None,classification_state="UNCLASSIFIED",annotation_state="NOT_REQUIRED",ready=0,is_mock=1)
         db.add_all([bill,second]);db.flush()
         data=json.loads(raw)
+        data["fields"][0]["confidence"] = .8
         data["fields"][0]["value"]="wrong-name"
         data["table_list"][0]["table_fields"].reverse()
         data["table_list"][0]["table_fields"][0]["金額"]="incorrect"
@@ -79,6 +80,8 @@ def test_independent_answer_set_cross_date(annotation_env):
     detail=client.get("/api/v1/evaluation/tasks/"+result["run_id"]).json()["data"]
     actual=detail["result"]["bills"][0]
     assert actual["bill_id"]==bid and actual["baseline_bill_id"]==ids["bill"]
+    assert result["summary"]["confidence_thresholds"] == detail["result"]["summary"]["confidence_thresholds"]
+    assert any(x["confidence"] == .8 for x in actual["evaluation"]["system_review"]["details"])
     assert actual["answer_snapshot"]["fields"][0]["value"]=="correct-name"
     assert detail["scope"]["answer_set_id"]==answer["id"]
     assert actual["evaluation"]["metrics"]["counts"]["W"]==2

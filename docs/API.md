@@ -548,3 +548,7 @@ Phase 13 补充：`GET /api/v1/system/logs` 与 `/export` 均支持 `operation` 
 - POST /api/v1/annotation/exports/preview：互斥请求范围 `{"bill_id":"UUID"}` 或 `{"dataset_id":"UUID","folder_path":"相对目录"}`（空目录表示整个测试集）；返回 `data.name/eligible/total/skipped`，计数依据最新识别记录及已存答案索引，确认时再次读取实际文件并校验哈希。
 - POST /api/v1/annotation/exports：相同范围，加 `json_format/excel/images/original` 四个布尔值（默认 true，前两者至少一项）。成功返回 application/zip，Content-Disposition 提供文件名；响应头 X-Exported-Count / X-Skipped-Count / X-Export-Has-Issues 表示实际结果，部分成功 ZIP 内包含导出明细.xlsx。
 - 404：测试集/账票不存在；409：账票非最新、无有效可导出答案或识别记录冲突；422：范围或格式选择无效；503：本地导出 I/O 失败。ZIP 临时文件位于本地 workspace，正常响应结束删除。无需数据库迁移、外部网络调用或写回原始文件。
+
+## Phase 18.1 置信度阈值模拟
+
+新评测 summary.confidence_thresholds 为三档数组，每档含 threshold、samples、accepted、errors、missed、accepted_accuracy、intervention_rate、miss_rate。比率为 0 至 1，分母为零返回 null。快照 bills[].evaluation.system_review.details[].confidence 为原始识别分数或 null。旧快照允许缺少新增字段。

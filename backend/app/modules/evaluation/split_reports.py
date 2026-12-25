@@ -162,31 +162,40 @@ def overview(snapshot: dict[str, Any], *, offline: bool = False) -> str:
     summary = snapshot.get("summary", {})
     bills = snapshot.get("bills", [])
     m = summary.get("metrics", {})
-    rm = summary.get("row_metrics", {})
     system = summary.get("system_review_metrics", {})
-    counts = m.get("counts", {})
-    body = ('<p class="muted">按 B 模块结构将单值字段与表格字段元素统计分开展示。'
-            '本平台沿用评测快照中的 C/W/M/E/Z、行映射及 needReview 原始规则，不改写历史分母。</p>')
-    stats = [("有效字段精度", rate(m.get("valid_accuracy"))),
-             ("全部字段精度", rate(m.get("all_accuracy"))),
-             ("完全正确账票", f'{summary.get("fully_correct_bills", 0)} / {summary.get("evaluated_bills", len(bills))}'),
-             ("行完全正确率", rate(rm.get("row_exact_accuracy"))),
+    body = '<p class="muted">全局统计 · 系统介入率与漏检率按实际系统标记 needReview 计算</p>'
+    stats = [("全部字段精度", rate(m.get("all_accuracy"))),
              ("系统介入率", rate(system.get("system_intervention_rate"))),
-             ("needReview 覆盖率", rate(system.get("coverage")))]
+             ("系统漏检率", rate(system.get("miss_rate")))]
     body += '<div class="stats">' + "".join(
         f'<div class="stat">{esc(label)}<strong>{esc(value)}</strong></div>'
         for label, value in stats) + '</div>'
-    body += (f'<p>有效字段分类：C={counts.get("C",0)}　W={counts.get("W",0)}　'
-             f'M={counts.get("M",0)}　E={counts.get("E",0)}　Z={counts.get("Z",0)}</p>')
+    body += '<h2>置信度阈值模拟</h2>'
+    thresholds = summary.get("confidence_thresholds")
+    if thresholds:
+        body += ('<div style="overflow-x:auto"><table><thead><tr><th>置信度阈值</th>'
+                 '<th>自动通过精度</th><th>模拟介入率</th><th>模拟漏检率</th></tr></thead><tbody>')
+        for row in thresholds:
+            body += (f'<tr><th scope="row">{row["threshold"]:.0%}</th>'
+                     f'<td>{rate(row["accepted_accuracy"])}</td>'
+                     f'<td>{rate(row["intervention_rate"])}</td>'
+                     f'<td>{rate(row["miss_rate"])}</td></tr>')
+        body += ('</tbody></table></div><p class="muted">置信度达到阈值即自动通过，'
+                 '低于阈值、缺失或无效时模拟人工介入。分母为零时显示 N/A。</p>')
+    else:
+        body += '<p class="note">当前报告不包含置信度快照，请重新评测。</p>'
     if system.get("coverage") is not None and system["coverage"] < 1:
         body += ('<p class="note">needReview 存在缺失/无效标记：介入率和漏检率仅针对标记有效的样本，'
                  '不能用于推断全部字段。N/A 并不等于不存在漏检。</p>')
     body += '''<details class="metric-guide"><summary>指标说明 · C/W/M/E/Z、TP/FP/FN/TN、介入率与漏检率</summary>
+      <p>本次 needReview 覆盖率为 ''' + rate(system.get("coverage")) + '''。</p>
+      <p><strong>阈值模拟：</strong>统计可比较的普通字段与匹配原始行的单元格，不依赖 needReview。
+      自动通过精度 = 通过且正确数 / 通过数，模拟介入率 = 未通过数 / 样本数，模拟漏检率 = 通过且错误数 / 错误数。</p>
       <p><strong>识别准确性：</strong>C 正确；W 有值但内容错误；M 漏识别；E 多识别；Z 双方为空。</p>
       <p>有效字段精度 = C/(C+W+M+E)；全部字段精度 = (C+Z)/(C+W+M+E+Z)。</p>
       <p><strong>系统复核判断：</strong>TP 错误且触发复核；FP 正确但误触发；FN 错误却未触发；TN 正确且未触发。</p>
-      <p>介入率 = (TP+FP)/(TP+FP+FN+TN)；漏检率 = FN/(TP+FN)；有效标记覆盖率 = 有效标记数/候选样本数。</p>
-      <p class="muted">仅统计有有效 needReview 标记的可比较单元；缺失、null、非法标记不推断为未触发；分母为 0 显示 N/A。筛选不影响全局指标。</p>
+      <p>介入率 = (TP+FP)/(TP+FP+FN+TN)；漏检率 = FN/(TP+FN)；needReview 覆盖率 = 有效标记数/候选样本数。</p>
+      <p class="muted">实际系统指标仅统计有有效 needReview 标记的可比较单元；缺失、null、非法标记不推断为未触发；分母为 0 显示 N/A。筛选不影响全局指标。</p>
     </details>'''
     body += '<h2>按账票与单项字段统计</h2>'
     body += ('<p class="muted">按账票类型分组查看单值字段及表格列；搜索仅筛选明细展示，'

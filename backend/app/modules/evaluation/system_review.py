@@ -7,6 +7,14 @@ from typing import Any
 from .engine import _field_map, classify_values
 
 
+def _confidence(node: Mapping[str, Any]) -> float | None:
+    try:
+        score = float(node.get("confidence"))
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return score if 0 <= score <= 1 else None
+
+
 def _flag(value: Any) -> bool | None:
     # Do not coerce strings, floats, nulls or arbitrary truthy values.
     if isinstance(value, bool):
@@ -23,6 +31,7 @@ def _row_cells(row: Any) -> dict[str, dict[str, Any]]:
             if isinstance(cell, Mapping) and isinstance(cell.get("name"), str):
                 result[cell["name"]] = {
                     "value": cell.get("value"),
+                    "confidence": cell.get("confidence"),
                     "needReview": cell.get("needReview"),
                     "_has_flag": "needReview" in cell,
                 }
@@ -35,6 +44,7 @@ def _row_cells(row: Any) -> dict[str, dict[str, Any]]:
             if isinstance(node, Mapping) and "value" in node:
                 result[str(name)] = {
                     "value": node.get("value"),
+                    "confidence": node.get("confidence"),
                     "needReview": node.get("needReview"),
                     "_has_flag": "needReview" in node,
                 }
@@ -184,12 +194,12 @@ def evaluate_system_review(
                 invalid += 1
                 flag_status = "INVALID"
             details.append({"dimension": "field", "key": key, "name": str(actual_node.get("name") or key),
-                            "outcome": outcome, "flag": None, "flag_status": flag_status})
+                            "outcome": outcome, "confidence": _confidence(actual_node), "flag": None, "flag_status": flag_status})
             continue
         bucket = ("TP" if flag else "FN") if outcome in {"W", "M", "E"} else ("FP" if flag else "TN")
         counts[bucket] += 1
         details.append({"dimension": "field", "key": key, "name": str(actual_node.get("name") or key),
-                        "outcome": outcome, "flag": flag, "bucket": bucket})
+                        "outcome": outcome, "confidence": _confidence(actual_node), "flag": flag, "bucket": bucket})
 
     actual_tables = actual.get("table_list", [])
     expected_tables = expected.get("table_list", [])
@@ -252,14 +262,36 @@ def evaluate_system_review(
                     details.append({"dimension": "table_cell", "table_key": table_key,
                                     "table_name": str(actual_table.get("tableName") or table_key),
                                     "row_id": relation.get("row_key"), "column": column,
-                                    "outcome": outcome, "flag": None, "flag_status": flag_status})
+                                    "outcome": outcome, "confidence": _confidence(actual_cell), "flag": None, "flag_status": flag_status})
                     continue
                 bucket = ("TP" if flag else "FN") if outcome in {"W", "M", "E"} else ("FP" if flag else "TN")
                 counts[bucket] += 1
                 details.append({"dimension": "table_cell", "table_key": table_key,
                                 "table_name": str(actual_table.get("tableName") or table_key),
                                 "row_id": relation.get("row_key"), "column": column,
-                                "outcome": outcome, "flag": flag, "bucket": bucket})
+                                "outcome": outcome, "confidence": _confidence(actual_cell), "flag": flag, "bucket": bucket})
 
     return {**_summary(counts, missing, nulls, invalid, candidates),
             "marker_distribution": _marker_distribution(actual, selected_field_keys, selected_table_columns), "details": details}
+
+
+def simulate_thresholds(details: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Pool comparable samples across bills independently of actual review flags."""
+    total = len(details)
+    errors = sum(item["outcome"] in {"W", "M", "E"} for item in details)
+    rows = []
+    for threshold in (0.7, 0.8, 0.9):
+        accepted = missed = 0
+        for item in details:
+            score = item.get("confidence")
+            if score is not None and score >= threshold:
+                accepted += 1
+                missed += item["outcome"] in {"W", "M", "E"}
+        rows.append({
+            "threshold": threshold, "samples": total, "accepted": accepted,
+            "errors": errors, "missed": missed,
+            "accepted_accuracy": (accepted - missed) / accepted if accepted else None,
+            "intervention_rate": (total - accepted) / total if total else None,
+            "miss_rate": missed / errors if errors else None,
+        })
+    return rows

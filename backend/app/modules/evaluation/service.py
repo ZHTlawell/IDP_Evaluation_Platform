@@ -21,7 +21,7 @@ from app.models.phase2 import (
 )
 from app.modules.annotation import service as annotation_service
 from app.modules.evaluation.engine import EvaluationError, evaluate_json, _metrics, _counts, _field_map, _table_map
-from app.modules.evaluation.system_review import evaluate_system_review
+from app.modules.evaluation.system_review import evaluate_system_review, simulate_thresholds
 from app.modules.evaluation.excel_export import build_evaluation_workbook
 from app.modules.evaluation.comparison import build_comparison, comparison_reasons, build_trend_point
 from app.modules.evaluation import split_reports
@@ -412,6 +412,10 @@ def _aggregate_results(bill_results: list[dict[str, Any]]) -> dict[str, Any]:
              **_metrics({k: x[k] for k in ("C", "W", "M", "E", "Z")})}
             for x in column_totals.values()
         ],
+        "confidence_thresholds": simulate_thresholds([
+            detail for bill in bill_results
+            for detail in bill["evaluation"].get("system_review", {}).get("details", [])
+        ]),
         "system_review_metrics": _system_review_summary(
             system_counts, system_missing, system_nulls, system_invalid, system_candidates,
         ),
